@@ -2,7 +2,12 @@ package kvstore
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"io"
+	"net"
+	"net/rpc"
 	"testing"
+	"time"
 
 	"prefixcache/blockkey"
 )
@@ -148,4 +153,78 @@ func TestNodeMemoryLimit(t *testing.T) {
 			t.Fatalf("%s using %d bytes, limit 50000", n.Addr, n.Cache.UsedBytes())
 		}
 	}
+}
+
+// K1: block corrupted on the way in -> node refuses it
+func TestCorruptInTransit(t *testing.T) {
+	nodes, _ := startCluster(t, 1, 1<<20)
+	k := randKeys(1, 20)[0]
+	data := blockData(k)
+
+	conn, err := rpc.Dial("tcp", nodes[0].Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	bad := append([]byte{}, data...)
+	bad[0] ^= 0xff // flip a byte, keep old checksum
+	var reply PutReply
+	err = conn.Call("Store.Put", PutArgs{Key: k, Data: bad, Checksum: sha256.Sum256(data)}, &reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Saved || nodes[0].Cache.Has(k) {
+		t.Fatal("node saved a corrupted block")
+	}
+}
+
+// node that accepts conns but never replies
+func hungNode(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(io.Discard, c) 
+		}
+	}()
+	return l.Addr().String()
+}
+
+// hung primary -> get still works from backup, doesn't block forever
+func TestHungNodeTimeout(t *testing.T) {
+	nodes, _ := startCluster(t, 2, 1<<20)
+	hung := hungNode(t)
+	client := NewClient([]string{nodes[0].Addr, nodes[1].Addr, hung})
+
+	// find a key whose primary is the hung node
+	k := randKeys(1, 21)[0]
+	for _, c := range randKeys(500, 22) {
+		if client.Owners(c)[0] == hung {
+			k = c
+			break
+		}
+	}
+	if client.Owners(k)[0] != hung {
+		t.Fatal("no key with hung primary")
+	}
+	client.Put(k, blockData(k))
+
+	start := time.Now()
+	data, found := client.Get(k)
+	took := time.Since(start)
+	if !found || !bytes.Equal(data, blockData(k)) {
+		t.Fatal("didn't get block from backup")
+	}
+	if took > time.Second {
+		t.Fatalf("get took %v, timeout not working", took)
+	}
+	t.Logf("get with hung primary took %v", took)
 }
