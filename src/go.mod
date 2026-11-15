@@ -1,0 +1,3 @@
+module prefixcache
+go 1.24.7
+
