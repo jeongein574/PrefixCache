@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"p3/internal/blocks"
+	"p3/internal/transport"
 )
 
 // start n nodes + a client, stopped at end of test
@@ -228,4 +229,68 @@ func TestHungNodeTimeout(t *testing.T) {
 		t.Fatalf("get took %v, timeout not working", took)
 	}
 	t.Logf("get with hung primary took %v", took)
+}
+
+// cluster where the client goes through fault injection
+func faultyCluster(t *testing.T, n int) ([]*Node, *Client, *transport.Faults) {
+	nodes, client := startCluster(t, n, 1<<20)
+	f := transport.New(7)
+	client.Dial = f.Dial
+	return nodes, client, f
+}
+
+// K3: one replica partitioned -> every block still readable
+func TestPartitionOneReplica(t *testing.T) {
+	nodes, client, f := faultyCluster(t, 3)
+	keys := randKeys(100, 30)
+	for _, k := range keys {
+		client.Put(k, blockData(k))
+	}
+	f.Partition(nodes[0].Addr)
+
+	for _, k := range keys {
+		data, found := client.Get(k)
+		if !found || !bytes.Equal(data, blockData(k)) {
+			t.Fatalf("lost %v with 1 node partitioned", k)
+		}
+	}
+}
+
+// K1: 30% drops -> right data or miss, never wrong
+func TestDropsNeverWrongData(t *testing.T) {
+	_, client, f := faultyCluster(t, 3)
+	keys := randKeys(100, 31)
+	for _, k := range keys {
+		client.Put(k, blockData(k))
+	}
+	f.SetDrop(0.3)
+
+	misses := 0
+	for _, k := range keys {
+		data, found := client.Get(k)
+		if !found {
+			misses++
+			continue
+		}
+		if !bytes.Equal(data, blockData(k)) {
+			t.Fatalf("wrong data for %v under drops", k)
+		}
+	}
+	t.Logf("30%% drops: %d/100 misses", misses)
+}
+
+// heal -> client redials, block readable again
+func TestHealReconnects(t *testing.T) {
+	nodes, client, f := faultyCluster(t, 3)
+	k := randKeys(1, 32)[0]
+	client.Put(k, blockData(k))
+
+	f.Partition(nodes[0].Addr, nodes[1].Addr, nodes[2].Addr)
+	if _, found := client.Get(k); found {
+		t.Fatal("got data with every node partitioned")
+	}
+	f.HealAll()
+	if _, found := client.Get(k); !found {
+		t.Fatal("still missing after heal")
+	}
 }

@@ -3,6 +3,7 @@ package kvstore
 import (
 	"crypto/sha256"
 	"errors"
+	"net"
 	"net/rpc"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ type Client struct {
 
 	lock        sync.Mutex
 	connections map[string]*rpc.Client
+	Dial func(addr string) (net.Conn, error) // tests use this for faults
 }
 
 // NewClient talks to a fixed set of store nodes. Each block is written to two of them.
@@ -125,10 +127,16 @@ func (c *Client) connect(computer string) (*rpc.Client, error) {
 	if conn, ok := c.connections[computer]; ok {
 		return conn, nil
 	}
-	conn, err := rpc.Dial("tcp", computer)
+	dial := c.Dial
+	if dial == nil {
+		dial = func(addr string) (net.Conn, error) { return net.Dial("tcp", addr) }
+	}
+	raw, err := dial(computer)
 	if err != nil {
 		return nil, err
 	}
+	conn := rpc.NewClient(raw)
 	c.connections[computer] = conn
 	return conn, nil
 }
+
