@@ -2,10 +2,10 @@
 
 Use this template for both sprint summaries. For each sprint, commit a single summary to your GitHub repo and mark all partners. Please keep your submission under two pages.
 
-| **Sprint** | [1 or 2] |
+| **Sprint** | 1 |
 |---|---|
-| **Partner 1** | [Name, Andrew ID] |
-| **Partner 2** | [Name, Andrew ID] |
+| **Partner 1** | Ein Jeong, einj |
+| **Partner 2** | Eugene Hwang, eugenehw |
 | **Commit summarized** | [Commit hash of the state this summary describes] |
 
 ## 1. Sprint goals and status
@@ -14,8 +14,24 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Goal** | **Status** |
 |---|---|
+| Single gateway: radix tree over chained block keys | Done |
+| Single gateway: cache-aware, least-loaded, and round-robin | Done (random instead of round robin) |
+| Single gateway: proxy and retry | Done |
+| Mock LLM backend: local block LRU | Done |
+| Mock LLM backend: prefill-cost model | Done |
+| Mock LLM backend: streamed output | Done |
+| Mock LLM backend: eviction events | Partial |
+| Mock LLM backend: ground-truth counters | Done |
+| Block store: consistent-hash ring with virtual nodes | Done |
+| Block store: Put, Get, LongestPrefix with replication factor 2 on a static membership | Done |
+| Block store: backends fetch or recompute | Done |
+| Fault-injecting transport | Partial |
+| Load generator | Partial |
+| First TTFT and hit-rate comparison for all four caching modes | Done |
 
 *For any goal not done, say briefly why and what you will do about it.*
+
+Eviction events have not been added since the CRDT index has not been implemented yet (TBD in Sprint 2). The transport has drop, delay, bandwidth cap and partition, but not duplicate or reorder yet since they only affect gossip messages, which are again under the scope of Sprint 2. The load generator sends one request at a time, so least-loaded and cache-aware came out the same in the first comparison. In sprint 2, concurrent Poisson arrivals and Zipf will be added.
 
 ## 2. Core component (Goal 1)
 
@@ -25,17 +41,56 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 - *Did you make any changes to your specification from your proposal? If so, why?*
 - *How do you plan on implementing the remaining parts of your core component?*
 
+In terms of design decisions, we decided to split prompts into 64-character blocks, with chained keys so that a match on block i means blocks 1 to i also match. The blocks package is used in both the gateway and cache so the keys can match across all components. Store nodes keep blocks with an LRU limit since evicted blocks can be recomputed any time. Every block is stored on 2 nodes and it uses a hash ring with 64 virtual nodes. This is to avoid losing data after crash, and the virtual nodes keep load even when a node is added. In the client, a dead node, timeout or bad checksum are all returned as a miss to prevent waiting or returning bad data. 
+
+One change from the proposal is that checksum verification was initially marked as part of Sprint 2 but has already been implemented during this sprint, since the client needs it to fall back to the backup copy safely.
+(((((Eugene: mention why random instead of round robin)))))
+
+Our remaining parts of core component include SWIM membership and store rebalancing when nodes join or leave, which will be completed in Sprint 2. 
+
 ## 3. Correctness testing (Goal 2)
 
 *In 1-2 paragraphs, explain the progress of your correctness testing. How have you begun to implement correctness tests, and how have you verified that your tests capture relevant aspects of your specification?*
+
+Our tests follow the failure model we created as part of the design doc:
+
+| Failure | Spec | Test |
+|---|---|---|
+| Messages dropped, delayed, duplicated, reordered | S2, S3, S5 | drop 30% of store messages, no wrong data. gossip TBD in Sprint 2 |
+| Partition between gateways | S1, S2, S5 | Sprint 2 |
+| Backend crashes | S1, S6 | Sprint 2 |
+| Backend restarts with an empty cache | S3, S4 | Sprint 2 |
+| Gateway crashes and restarts | S5 | Sprint 2 |
+| Backend dies before first token | S1 | [Eugene] |
+| One store node crashes | K3, K4 | kill 1 node, get all blocks from backups |
+| Backend can't reach the store | K4, K5 | cut off the whole store, backend recomputes and gets the same result |
+| Corrupted block in transit | K1 | send a block with a bad checksum, not saved by node |
+| Store node joins or leaves | K6 | add a 6th node to 5, ~16% of blocks change owner |
+
+The test cases cause the failure using the fault transport (drop, delay, partition). The test results are compared against expected bytes so wrong data would fail. All tests pass with the race detector (go test -race ./...). 
 
 ## 4. Performance evaluation (Goal 2)
 
 *Which metrics do you measure, and which parameters do you vary (for example load, cluster size, or fault rate)? What is the status of your benchmark code? For Sprint 2, include preliminary results as a small table or graph. Also tell us how to run the benchmarks.*
 
+(((((Eugene: rerun after radix tree and update)))))
+
+Current numbers (`./scripts/compare.sh` then `python3 scripts/summarize.py`):
+
+| Mode | p50 (ms) | p99 (ms) | Local hit | Store hit | Recomputed |
+|---|---|---|---|---|---|
+| random, no store | 42 | 382 | 76% | 0% | 158 |
+| least-loaded, no store | 22 | 184 | 89% | 0% | 72 |
+| cache-aware, no store | 22 | 189 | 89% | 0% | 72 |
+| random, store | 23 | 190 | 75% | 14% | 72 |
+| least-loaded, store | 23 | 262 | 89% | 0% | 72 |
+| cache-aware, store | 23 | 191 | 89% | 0% | 72 |
+
 ## 5. Demonstration application (Goal 3)
 
 *What is its status? Which features of your component will it show, and how will it show fault tolerance during your presentation? It is fine if this has not started at Sprint 1.*
+
+We have not started yet. Our plan is to implement a chat CLI and a live view that show where blocks come from and the mapping between request and backend. Fault tolerance will be shown by killing a store node and a backend during the presentation, which ideally should show the same result, with only a slight increase in TTFT.
 
 ## 6. Who did what
 
@@ -43,6 +98,7 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Partner** | **Main contributions this sprint** |
 |---|---|
+| Ein | KV cache (block keys, LRU, hash ring, store nodes, client, backend prefill), fault transport, fault tests, benchmark summary script |
 
 ## 7. Goals for the next sprint
 
@@ -50,6 +106,17 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Goal** | **Owner** |
 |---|---|
+| SWIM membership with suspicion and incarnations, shared by all components | Both |
+| Replicated index: observed-remove set with version vectors | Eugene |
+| Gossip anti-entropy with deltas, gateway catch-up, incarnation fencing | Eugene |
+| Store rebalancing on join and leave | Ein |
+| Checksum verification | Ein (done) |
+| History checker for S1-S7 and K1-K6 | Both |
+| Tests for gateway crashes, partitions, and concurrent add/evict | Ein |
+| Tests for store and backend crashes and partitions | Eugene |
+| Eviction events from backends to gateways| Eugene |
+| Duplicate and reorder faults in the transport | Ein |
+| Concurrent Poisson arrivals and Zipf in the load generator | Eugene |
 
 ## 8. Risks and questions for course staff
 
