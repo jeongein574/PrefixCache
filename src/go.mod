@@ -1,3 +1,3 @@
-module prefixcache
-go 1.24.7
+module p3
 
+go 1.24.4

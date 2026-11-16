@@ -1,4 +1,4 @@
-package blockkey
+package blocks
 
 import (
 	"crypto/sha256"
@@ -9,8 +9,8 @@ import (
 // shared prefix -> same keys, then diverge
 func TestSharedPrefix(t *testing.T) {
 	prefix := strings.Repeat("a", BlockSize*3)
-	a := MakeKeys(prefix + strings.Repeat("x", BlockSize))
-	b := MakeKeys(prefix + strings.Repeat("y", BlockSize))
+	a := Split(prefix + strings.Repeat("x", BlockSize))
+	b := Split(prefix + strings.Repeat("y", BlockSize))
 
 	for i := 0; i < 3; i++ {
 		if a[i] != b[i] {
@@ -25,8 +25,8 @@ func TestSharedPrefix(t *testing.T) {
 // same block, different parent -> different key
 func TestChained(t *testing.T) {
 	blk := strings.Repeat("z", BlockSize)
-	a := MakeKeys(strings.Repeat("1", BlockSize) + blk)
-	b := MakeKeys(strings.Repeat("2", BlockSize) + blk)
+	a := Split(strings.Repeat("1", BlockSize) + blk)
+	b := Split(strings.Repeat("2", BlockSize) + blk)
 	if a[1] == b[1] {
 		t.Errorf("key ignores parent block")
 	}
@@ -36,7 +36,7 @@ func TestChained(t *testing.T) {
 func TestKeyFormula(t *testing.T) {
 	b1 := strings.Repeat("a", BlockSize)
 	b2 := strings.Repeat("b", BlockSize)
-	keys := MakeKeys(b1 + b2)
+	keys := Split(b1 + b2)
 
 	k1 := Key(sha256.Sum256([]byte(b1)))
 	k2 := Key(sha256.Sum256(append(k1[:], b2...)))
@@ -47,7 +47,7 @@ func TestKeyFormula(t *testing.T) {
 
 // partial last block gets no key
 func TestPartialBlock(t *testing.T) {
-	keys := MakeKeys(strings.Repeat("q", BlockSize*2+10))
+	keys := Split(strings.Repeat("q", BlockSize*2+10))
 	if len(keys) != 2 {
 		t.Errorf("expected 2 keys, got %d", len(keys))
 	}

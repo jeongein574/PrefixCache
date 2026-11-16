@@ -4,12 +4,12 @@ import (
 	"math/rand"
 	"testing"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 // fake key from an int
-func testKey(n int) blockkey.Key {
-	var k blockkey.Key
+func testKey(n int) blocks.Key {
+	var k blocks.Key
 	k[0], k[1] = byte(n), byte(n>>8)
 	return k
 }
@@ -28,13 +28,13 @@ func TestByteLimit(t *testing.T) {
 // fill 3 slots, touch 1, add 4 -> 2 should be evicted
 func TestEvictLRU(t *testing.T) {
 	c := New(300)
-	var evicted []blockkey.Key
-	c.OnEvict = func(k blockkey.Key) { evicted = append(evicted, k) }
+	var evicted []blocks.Key
+	c.OnEvict = func(k blocks.Key) { evicted = append(evicted, k) }
 
 	c.Add(testKey(1), make([]byte, 100))
 	c.Add(testKey(2), make([]byte, 100))
 	c.Add(testKey(3), make([]byte, 100))
-	c.Get(testKey(1)) 
+	c.Get(testKey(1))
 	c.Add(testKey(4), make([]byte, 100))
 
 	if c.Has(testKey(2)) {

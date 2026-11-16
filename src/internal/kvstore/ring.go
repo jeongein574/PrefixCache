@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"sort"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 type spot struct { // one virtual node on the ring
@@ -20,15 +20,16 @@ type spot struct { // one virtual node on the ring
 }
 
 type Ring struct {
-	spots     []spot 
+	spots     []spot
 	computers int
 }
 
+// NewRing places spotsEach virtual nodes per computer, then sorts them around the ring.
 func NewRing(computers []string, spotsEach int) *Ring {
 	r := &Ring{computers: len(computers)}
 	for _, c := range computers {
 		for i := 0; i < spotsEach; i++ {
-			name := fmt.Sprintf("%s#%d", c, i) 
+			name := fmt.Sprintf("%s#%d", c, i)
 			r.spots = append(r.spots, spot{position: toPosition(name), computer: c})
 		}
 	}
@@ -39,7 +40,7 @@ func NewRing(computers []string, spotsEach int) *Ring {
 }
 
 // first howMany distinct nodes clockwise from key. [0] = primary
-func (r *Ring) Owners(key blockkey.Key, howMany int) []string {
+func (r *Ring) Owners(key blocks.Key, howMany int) []string {
 	if howMany > r.computers {
 		howMany = r.computers
 	}
@@ -51,6 +52,7 @@ func (r *Ring) Owners(key blockkey.Key, howMany int) []string {
 	})
 
 	var owners []string
+	// Past the last spot the ring wraps, so i%len keeps the walk going clockwise.
 	for len(owners) < howMany {
 		c := r.spots[i%len(r.spots)].computer
 		if !contains(owners, c) {
@@ -61,11 +63,13 @@ func (r *Ring) Owners(key blockkey.Key, howMany int) []string {
 	return owners
 }
 
+// toPosition maps a virtual-node name onto the ring using the first 8 bytes of its SHA-256.
 func toPosition(text string) uint64 {
 	h := sha256.Sum256([]byte(text))
 	return binary.BigEndian.Uint64(h[:8])
 }
 
+// contains reports whether s is already chosen, so one computer is not picked twice for the same key.
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {

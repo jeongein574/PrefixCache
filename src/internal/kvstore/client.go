@@ -7,19 +7,19 @@ import (
 	"sync"
 	"time"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 type Client struct {
 	ring    *Ring
-	copies  int       
-	timeout time.Duration 
+	copies  int
+	timeout time.Duration
 
 	lock        sync.Mutex
-	connections map[string]*rpc.Client 
+	connections map[string]*rpc.Client
 }
 
-// fixed membership for sprint 1
+// NewClient talks to a fixed set of store nodes. Each block is written to two of them.
 func NewClient(computers []string) *Client {
 	return &Client{
 		ring:        NewRing(computers, 64),
@@ -29,12 +29,13 @@ func NewClient(computers []string) *Client {
 	}
 }
 
-func (c *Client) Owners(key blockkey.Key) []string {
+// Owners returns the store nodes that should hold key, primary first.
+func (c *Client) Owners(key blocks.Key) []string {
 	return c.ring.Owners(key, c.copies)
 }
 
-// error only if no owner saved it
-func (c *Client) Put(key blockkey.Key, data []byte) error {
+// Put writes the block to every owner. It succeeds when at least one owner stores it.
+func (c *Client) Put(key blocks.Key, data []byte) error {
 	args := PutArgs{Key: key, Data: data, Checksum: sha256.Sum256(data)}
 	saved := false
 
@@ -51,7 +52,8 @@ func (c *Client) Put(key blockkey.Key, data []byte) error {
 	return nil
 }
 
-func (c *Client) Get(key blockkey.Key) (data []byte, found bool) {
+// Get tries each owner in order and skips a reply whose bytes do not match its checksum.
+func (c *Client) Get(key blocks.Key) (data []byte, found bool) {
 	for _, computer := range c.Owners(key) {
 		var reply GetReply
 		err := c.call(computer, "Store.Get", GetArgs{Key: key}, &reply)
@@ -59,14 +61,15 @@ func (c *Client) Get(key blockkey.Key) (data []byte, found bool) {
 			continue
 		}
 		if sha256.Sum256(reply.Data) != reply.Checksum {
-			continue 
+			continue
 		}
 		return reply.Data, true
 	}
 	return nil, false
 }
 
-func (c *Client) Has(key blockkey.Key) bool {
+// Has reports whether any owner still has the key. It does not check the bytes.
+func (c *Client) Has(key blocks.Key) bool {
 	for _, computer := range c.Owners(key) {
 		var reply HasReply
 		err := c.call(computer, "Store.Has", HasArgs{Key: key}, &reply)
@@ -78,7 +81,7 @@ func (c *Client) Has(key blockkey.Key) bool {
 }
 
 // # of blocks in a row from the start that are stored, stops at first gap
-func (c *Client) LongestPrefix(keys []blockkey.Key) int {
+func (c *Client) LongestPrefix(keys []blocks.Key) int {
 	count := 0
 	for _, key := range keys {
 		if !c.Has(key) {
@@ -105,6 +108,7 @@ func (c *Client) call(computer, function string, args, reply interface{}) error 
 	}
 
 	if err != nil {
+		// Drop the connection. A late reply on a timed-out call would otherwise land on the next request.
 		c.lock.Lock()
 		delete(c.connections, computer)
 		c.lock.Unlock()

@@ -5,13 +5,13 @@ import (
 	"math/rand"
 	"testing"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 // n random keys, fixed seed so runs are repeatable
-func randKeys(n int, seed int64) []blockkey.Key {
+func randKeys(n int, seed int64) []blocks.Key {
 	r := rand.New(rand.NewSource(seed))
-	keys := make([]blockkey.Key, n)
+	keys := make([]blocks.Key, n)
 	for i := range keys {
 		r.Read(keys[i][:])
 	}

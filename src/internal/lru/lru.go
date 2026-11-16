@@ -9,34 +9,37 @@ import (
 	"crypto/sha256"
 	"sync"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 type item struct { // a block in the cache
-	key      blockkey.Key
+	key      blocks.Key
 	data     []byte
-	checksum [32]byte 
+	checksum [32]byte
 }
 
 type Cache struct {
-	lock      sync.Mutex 
+	lock      sync.Mutex
 	maxBytes  int64
 	usedBytes int64
 	order     *list.List // front = newest, back = oldest
-	byKey     map[blockkey.Key]*list.Element
+	byKey     map[blocks.Key]*list.Element
 
-	OnEvict   func(key blockkey.Key) // called when a block is evicted from the cache
+	OnEvict func(key blocks.Key) // called when a block is evicted from the cache
 }
 
+// New returns an empty cache that evicts once another insert would pass maxBytes.
 func New(maxBytes int64) *Cache {
 	return &Cache{
 		maxBytes: maxBytes,
 		order:    list.New(),
-		byKey:    make(map[blockkey.Key]*list.Element),
+		byKey:    make(map[blocks.Key]*list.Element),
 	}
 }
 
-func (c *Cache) Add(key blockkey.Key, data []byte) bool {
+// Add inserts data, evicting least-recently-used blocks until it fits.
+// A key that is already cached is only moved to the front; its bytes stay as they are.
+func (c *Cache) Add(key blocks.Key, data []byte) bool {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
@@ -69,7 +72,8 @@ func (c *Cache) Add(key blockkey.Key, data []byte) bool {
 	return true
 }
 
-func (c *Cache) Get(key blockkey.Key) (data []byte, checksum [32]byte, found bool) {
+// Get returns the block and the checksum stored with it, and marks the block most recently used.
+func (c *Cache) Get(key blocks.Key) (data []byte, checksum [32]byte, found bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
@@ -82,13 +86,15 @@ func (c *Cache) Get(key blockkey.Key) (data []byte, checksum [32]byte, found boo
 	return it.data, it.checksum, true
 }
 
-func (c *Cache) Has(key blockkey.Key) bool {
+// Has reports whether key is cached. It does not change recency.
+func (c *Cache) Has(key blocks.Key) bool {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	_, found := c.byKey[key]
 	return found
 }
 
+// UsedBytes is the total size of blocks currently stored.
 func (c *Cache) UsedBytes() int64 {
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -96,7 +102,7 @@ func (c *Cache) UsedBytes() int64 {
 }
 
 // pretends the data got corrupted for testing (byte flipped, keep checksum)
-func (c *Cache) Damage(key blockkey.Key) {
+func (c *Cache) Damage(key blocks.Key) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if spot, found := c.byKey[key]; found {

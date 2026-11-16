@@ -11,26 +11,29 @@ import (
 	"math/rand"
 	"time"
 
-	"prefixcache/blockkey"
-	"prefixcache/lru"
+	"p3/internal/blocks"
+	"p3/internal/lru"
 )
 
+// Store is the shared KV cache. A nil store means the backend only uses local memory and recompute.
 type Store interface {
-	Get(key blockkey.Key) ([]byte, bool)
-	Put(key blockkey.Key, data []byte) error
-	LongestPrefix(keys []blockkey.Key) int
+	Get(key blocks.Key) ([]byte, bool)
+	Put(key blocks.Key, data []byte) error
+	LongestPrefix(keys []blocks.Key) int
 }
 
 type Backend struct {
-	Memory    *lru.Cache 
-	Store     Store  
-	BlockSize int     
+	Memory    *lru.Cache
+	Store     Store
+	BlockSize int
 
 	// per block cost, set by mock backend. both 0 = always fetch
 	FetchCost     time.Duration // rtt + transfer
 	RecomputeCost time.Duration // prefill time for 16 tokens
 }
 
+// fetchIsCheaper reports whether reading the store beats recomputing the block.
+// Both costs left at zero means always fetch; that is the mock's default.
 func (b *Backend) fetchIsCheaper() bool {
 	if b.FetchCost == 0 && b.RecomputeCost == 0 {
 		return true
@@ -42,10 +45,12 @@ type Result struct {
 	Blocks     [][]byte
 	FromMemory int
 	FromStore  int
-	Recomputed int 
+	Recomputed int
 }
 
-func (b *Backend) Prefill(keys []blockkey.Key) Result {
+// Prefill fills one KV blob per key, trying local memory, then the store, then recompute.
+// A miss ends the walk: later keys are chained to this prefix, so they cannot be reused either.
+func (b *Backend) Prefill(keys []blocks.Key) Result {
 	result := Result{Blocks: make([][]byte, len(keys))}
 	i := 0
 
@@ -66,6 +71,7 @@ func (b *Backend) Prefill(keys []blockkey.Key) Result {
 		for i < inStore {
 			data, found := b.Store.Get(keys[i])
 			if !found {
+				// LongestPrefix can be stale if the block was evicted between the check and this read.
 				break
 			}
 			result.Blocks[i] = data
@@ -90,7 +96,7 @@ func (b *Backend) Prefill(keys []blockkey.Key) Result {
 }
 
 // deterministic fake KV, same key -> same bytes on every backend
-func FakeKV(key blockkey.Key, size int) []byte {
+func FakeKV(key blocks.Key, size int) []byte {
 	seed := int64(binary.BigEndian.Uint64(key[:8]))
 	random := rand.New(rand.NewSource(seed))
 	data := make([]byte, size)

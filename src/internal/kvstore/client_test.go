@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"prefixcache/blockkey"
+	"p3/internal/blocks"
 )
 
 // start n nodes + a client, stopped at end of test
@@ -28,6 +28,7 @@ func startCluster(t *testing.T, n int, maxBytes int64) ([]*Node, *Client) {
 	return nodes, NewClient(addrs)
 }
 
+// nodeAt finds the test node listening on addr.
 func nodeAt(nodes []*Node, addr string) *Node {
 	for _, n := range nodes {
 		if n.Addr == addr {
@@ -38,7 +39,7 @@ func nodeAt(nodes []*Node, addr string) *Node {
 }
 
 // different bytes per key
-func blockData(k blockkey.Key) []byte {
+func blockData(k blocks.Key) []byte {
 	return bytes.Repeat(k[:4], 100)
 }
 
@@ -192,7 +193,7 @@ func hungNode(t *testing.T) string {
 			if err != nil {
 				return
 			}
-			go io.Copy(io.Discard, c) 
+			go io.Copy(io.Discard, c)
 		}
 	}()
 	return l.Addr().String()
