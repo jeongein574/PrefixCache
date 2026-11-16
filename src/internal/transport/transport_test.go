@@ -1,6 +1,8 @@
 package transport
 
 import (
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,5 +65,61 @@ func TestHTTPDropRate(t *testing.T) {
 	}
 	if failed < 60 || failed > 120 {
 		t.Fatalf("%d/300 failed, want ~90", failed)
+	}
+}
+
+// tcp listener that echoes everything back
+func echoServer(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(c, c)
+		}
+	}()
+	return l.Addr().String()
+}
+
+// 10KB at 100KB/s -> at least ~100ms
+func TestConnBandwidth(t *testing.T) {
+	addr := echoServer(t)
+	f := New(2)
+	f.SetBandwidth(100_000)
+
+	c, err := f.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	start := time.Now()
+	c.Write(make([]byte, 10_000))
+	if took := time.Since(start); took < 90*time.Millisecond {
+		t.Fatalf("10KB took %v, cap not applied", took)
+	}
+}
+
+// partition -> dial fails, open conn breaks
+func TestConnPartition(t *testing.T) {
+	addr := echoServer(t)
+	f := New(3)
+
+	c, err := f.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Partition(addr)
+	if _, err := c.Write([]byte("hi")); err == nil {
+		t.Fatal("write went through partition")
+	}
+	if _, err := f.Dial(addr); err == nil {
+		t.Fatal("dial went through partition")
 	}
 }
