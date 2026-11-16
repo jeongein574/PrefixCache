@@ -9,6 +9,7 @@ import (
 	"p3/internal/blocks"
 	"p3/internal/kvstore"
 	"p3/internal/lru"
+	"p3/internal/transport"
 )
 
 const kvSize = 4096 // small for speed
@@ -204,4 +205,22 @@ func TestOnlyAskRemaining(t *testing.T) {
 	if spy.n != len(bob)-shared {
 		t.Fatalf("asked about %d keys, want %d", spy.n, len(bob)-shared)
 	}
+}
+
+// K4, K5: store partitioned -> recompute all, same output
+func TestStorePartitioned(t *testing.T) {
+	nodes, s := setupStore(t)
+	f := transport.New(9)
+	s.Dial = f.Dial
+	keys := makePrompt("hank ")
+	newBackend(s).Prefill(keys)
+	for _, n := range nodes {
+		f.Partition(n.Addr)
+	}
+
+	res := newBackend(s).Prefill(keys)
+	if res.Recomputed != len(keys) {
+		t.Fatalf("should recompute all: %+v", res)
+	}
+	checkBlocks(t, keys, res.Blocks)
 }
