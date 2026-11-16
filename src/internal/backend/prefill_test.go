@@ -29,6 +29,7 @@ func setupStore(t *testing.T) ([]*kvstore.Node, *kvstore.Client) {
 	return nodes, kvstore.NewClient(addrs)
 }
 
+// newBackend is a backend with a large local cache and the given store.
 func newBackend(s Store) *Backend {
 	return &Backend{Memory: lru.New(1 << 30), Store: s, BlockSize: kvSize}
 }
@@ -52,6 +53,7 @@ func checkBlocks(t *testing.T, keys []blocks.Key, blocks [][]byte) {
 	}
 }
 
+// commonPrefix counts how many leading keys two prompts share.
 func commonPrefix(a, b []blocks.Key) int {
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
@@ -137,9 +139,14 @@ func TestStoreDown(t *testing.T) {
 // LongestPrefix says yes, Get misses
 type badStore struct{}
 
+// LongestPrefix pretends every key is present.
 func (badStore) LongestPrefix(keys []blocks.Key) int { return len(keys) }
-func (badStore) Get(blocks.Key) ([]byte, bool)       { return nil, false }
-func (badStore) Put(blocks.Key, []byte) error        { return nil }
+
+// Get always misses, as if the block was evicted after the prefix check.
+func (badStore) Get(blocks.Key) ([]byte, bool) { return nil, false }
+
+// Put drops the write.
+func (badStore) Put(blocks.Key, []byte) error { return nil }
 
 // K2: evicted after check -> recompute
 func TestEvictedAfterCheck(t *testing.T) {
@@ -151,6 +158,7 @@ func TestEvictedAfterCheck(t *testing.T) {
 	checkBlocks(t, keys, res.Blocks)
 }
 
+// TestFetchCost checks that a slow store is skipped and a fast store is used.
 func TestFetchCost(t *testing.T) {
 	_, s := setupStore(t)
 	keys := makePrompt("frank ")
@@ -177,6 +185,7 @@ type spyStore struct {
 	n int
 }
 
+// LongestPrefix records how many keys the backend asked about, then forwards the call.
 func (s *spyStore) LongestPrefix(keys []blocks.Key) int {
 	s.n = len(keys)
 	return s.Store.LongestPrefix(keys)

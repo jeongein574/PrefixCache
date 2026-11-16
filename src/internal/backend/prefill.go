@@ -15,6 +15,7 @@ import (
 	"p3/internal/lru"
 )
 
+// Store is the shared KV cache. A nil store means the backend only uses local memory and recompute.
 type Store interface {
 	Get(key blocks.Key) ([]byte, bool)
 	Put(key blocks.Key, data []byte) error
@@ -31,6 +32,8 @@ type Backend struct {
 	RecomputeCost time.Duration // prefill time for 16 tokens
 }
 
+// fetchIsCheaper reports whether reading the store beats recomputing the block.
+// Both costs left at zero means always fetch; that is the mock's default.
 func (b *Backend) fetchIsCheaper() bool {
 	if b.FetchCost == 0 && b.RecomputeCost == 0 {
 		return true
@@ -45,6 +48,8 @@ type Result struct {
 	Recomputed int
 }
 
+// Prefill fills one KV blob per key, trying local memory, then the store, then recompute.
+// A miss ends the walk: later keys are chained to this prefix, so they cannot be reused either.
 func (b *Backend) Prefill(keys []blocks.Key) Result {
 	result := Result{Blocks: make([][]byte, len(keys))}
 	i := 0
@@ -66,6 +71,7 @@ func (b *Backend) Prefill(keys []blocks.Key) Result {
 		for i < inStore {
 			data, found := b.Store.Get(keys[i])
 			if !found {
+				// LongestPrefix can be stale if the block was evicted between the check and this read.
 				break
 			}
 			result.Blocks[i] = data

@@ -32,3 +32,52 @@ func (RandomPolicy) Route(_ []blocks.Key, live []BackendID) (Decision, error) {
 	}
 	return Decision{Backend: live[rand.Intn(len(live))]}, nil
 }
+
+// LeastLoadedPolicy sends the request to the live backend with the fewest in-flight requests.
+type LeastLoadedPolicy struct {
+	Loads *Loads
+}
+
+// Route ignores keys and picks the least loaded live backend.
+func (p LeastLoadedPolicy) Route(_ []blocks.Key, live []BackendID) (Decision, error) {
+	if len(live) == 0 {
+		return Decision{}, errors.New("no live backend")
+	}
+	id, _ := p.Loads.Least(live)
+	return Decision{Backend: id}, nil
+}
+
+// CacheAwarePolicy picks the backend with the longest cached prefix.
+// If that backend is busier than the least loaded one by at least Margin, it picks the least loaded one instead.
+type CacheAwarePolicy struct {
+	Tree   *Tree
+	Loads  *Loads
+	Margin int
+}
+
+// Route walks the radix tree. A prefix of length zero falls through to least-loaded.
+func (p CacheAwarePolicy) Route(keys []blocks.Key, live []BackendID) (Decision, error) {
+	if len(live) == 0 {
+		return Decision{}, errors.New("no live backend")
+	}
+	leastID, leastLoad := p.Loads.Least(live)
+	bestID := leastID
+	bestMatch := -1
+	for _, id := range live {
+		n := p.Tree.Match(id, keys)
+		// Longer cached prefix wins. On a tie, the less busy backend wins.
+		if n > bestMatch || (n == bestMatch && p.Loads.Get(id) < p.Loads.Get(bestID)) {
+			bestMatch = n
+			bestID = id
+		}
+	}
+	// No reusable prefix: the cache hint is useless, so send the request to the least loaded backend.
+	if bestMatch <= 0 {
+		return Decision{Backend: leastID, PredictedBlocks: p.Tree.Match(leastID, keys)}, nil
+	}
+	// A long prefix is not worth queueing behind a backend that is already Margin requests busier.
+	if p.Loads.Get(bestID) >= leastLoad+p.Margin {
+		return Decision{Backend: leastID, PredictedBlocks: p.Tree.Match(leastID, keys)}, nil
+	}
+	return Decision{Backend: bestID, PredictedBlocks: bestMatch}, nil
+}

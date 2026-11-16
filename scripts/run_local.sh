@@ -12,6 +12,10 @@ GO="${GO:-/usr/local/go/bin/go}"
 N="${N:-4}"
 POLICY="${POLICY:-random}"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"
+RECOMPUTE_COST="${RECOMPUTE_COST:-20ms}"
+MEMORY_MB="${MEMORY_MB:-64}"
+LOAD_MARGIN="${LOAD_MARGIN:-2}"
+STORE="${STORE:-0}"
 
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 trap 'kill $(jobs -p) 2>/dev/null || true; exit 130' INT
@@ -22,19 +26,48 @@ mkdir -p "$ROOT/bin"
   cd "$ROOT/src"
   "$GO" build -o "$ROOT/bin/gateway" ./cmd/gateway
   "$GO" build -o "$ROOT/bin/backend" ./cmd/backend
+  "$GO" build -o "$ROOT/bin/storenode" ./cmd/storenode
+  "$GO" build -o "$ROOT/bin/loadgen" ./cmd/loadgen
 )
+
+STORE_ADDRS=""
+if [[ "$STORE" == "1" ]]; then
+  for i in 1 2 3; do
+    port=$((7000 + i))
+    "$ROOT/bin/storenode" --addr "127.0.0.1:${port}" --limit-mb 512 &
+    if [[ -n "$STORE_ADDRS" ]]; then
+      STORE_ADDRS+=","
+    fi
+    STORE_ADDRS+="127.0.0.1:${port}"
+  done
+  # Wait until each store accepts TCP before backends start writing to it.
+  for i in 1 2 3; do
+    port=$((7000 + i))
+    for _ in $(seq 1 50); do
+      if (echo >/dev/tcp/127.0.0.1/"${port}") >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.05
+    done
+  done
+fi
 
 BACKENDS=""
 for i in $(seq 1 "$N"); do
   port=$((9000 + i))
   id="b${i}"
-  "$ROOT/bin/backend" --addr ":${port}" --id "$id" &
+  if [[ -n "$STORE_ADDRS" ]]; then
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --store "$STORE_ADDRS" &
+  else
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" &
+  fi
   if [[ -n "$BACKENDS" ]]; then
     BACKENDS+=","
   fi
   BACKENDS+="${id}=127.0.0.1:${port}"
 done
 
+# Do not start the gateway until every backend answers /health.
 for i in $(seq 1 "$N"); do
   port=$((9000 + i))
   ready=0
@@ -51,7 +84,7 @@ for i in $(seq 1 "$N"); do
   fi
 done
 
-"$ROOT/bin/gateway" --addr ":${GATEWAY_PORT}" --policy "$POLICY" --backends "$BACKENDS" &
+"$ROOT/bin/gateway" --addr ":${GATEWAY_PORT}" --policy "$POLICY" --load-margin "$LOAD_MARGIN" --backends "$BACKENDS" &
 
 for _ in $(seq 1 50); do
   if (echo >/dev/tcp/127.0.0.1/"${GATEWAY_PORT}") >/dev/null 2>&1; then
@@ -60,5 +93,5 @@ for _ in $(seq 1 50); do
   sleep 0.05
 done
 
-echo "gateway http://127.0.0.1:${GATEWAY_PORT} policy=${POLICY} backends=${BACKENDS}"
+echo "gateway http://127.0.0.1:${GATEWAY_PORT} policy=${POLICY} store=${STORE} backends=${BACKENDS}"
 wait

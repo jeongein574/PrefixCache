@@ -28,6 +28,7 @@ func startCluster(t *testing.T, n int, maxBytes int64) ([]*Node, *Client) {
 	return nodes, NewClient(addrs)
 }
 
+// nodeAt finds the test node listening on addr.
 func nodeAt(nodes []*Node, addr string) *Node {
 	for _, n := range nodes {
 		if n.Addr == addr {

@@ -20,6 +20,7 @@ func Split(text string) []Key {
 	for start := 0; start+BlockSize <= len(text); start += BlockSize {
 		block := []byte(text[start : start+BlockSize])
 		input := block
+		// Fold the previous key into the hash so the same text after a different prefix is a different block.
 		if len(keys) > 0 {
 			previous := keys[len(keys)-1]
 			input = append(previous[:], block...)

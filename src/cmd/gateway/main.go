@@ -8,22 +8,34 @@ import (
 	"p3/internal/gateway"
 )
 
+// main starts the reverse proxy: parse the backend list, pick a routing policy, and serve chat completions.
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	backends := flag.String("backends", "", "comma-separated id=host:port list")
-	policyName := flag.String("policy", "random", "routing policy (only random is implemented)")
+	policyName := flag.String("policy", "random", "routing policy: random, least-loaded, or cache-aware")
+	margin := flag.Int("load-margin", 2, "cache-aware falls back to least-loaded when the best backend is busier by at least this many requests")
 	flag.Parse()
-
-	if *policyName != "random" {
-		log.Fatalf("unsupported policy %q", *policyName)
-	}
 
 	parsed, err := gateway.ParseBackends(*backends)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	gw := gateway.New(gateway.RandomPolicy{}, parsed)
+	tree := gateway.NewTree()
+	loads := gateway.NewLoads()
+	var policy gateway.Policy
+	switch *policyName {
+	case "random":
+		policy = gateway.RandomPolicy{}
+	case "least-loaded":
+		policy = gateway.LeastLoadedPolicy{Loads: loads}
+	case "cache-aware":
+		policy = gateway.CacheAwarePolicy{Tree: tree, Loads: loads, Margin: *margin}
+	default:
+		log.Fatalf("unsupported policy %q", *policyName)
+	}
+
+	gw := gateway.New(policy, parsed, tree, loads)
 	log.Printf("gateway listening on %s policy=%s backends=%s", *addr, *policyName, *backends)
 	log.Fatal(http.ListenAndServe(*addr, gw))
 }

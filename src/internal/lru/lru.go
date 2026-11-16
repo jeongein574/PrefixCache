@@ -28,6 +28,7 @@ type Cache struct {
 	OnEvict func(key blocks.Key) // called when a block is evicted from the cache
 }
 
+// New returns an empty cache that evicts once another insert would pass maxBytes.
 func New(maxBytes int64) *Cache {
 	return &Cache{
 		maxBytes: maxBytes,
@@ -36,6 +37,8 @@ func New(maxBytes int64) *Cache {
 	}
 }
 
+// Add inserts data, evicting least-recently-used blocks until it fits.
+// A key that is already cached is only moved to the front; its bytes stay as they are.
 func (c *Cache) Add(key blocks.Key, data []byte) bool {
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -69,6 +72,7 @@ func (c *Cache) Add(key blocks.Key, data []byte) bool {
 	return true
 }
 
+// Get returns the block and the checksum stored with it, and marks the block most recently used.
 func (c *Cache) Get(key blocks.Key) (data []byte, checksum [32]byte, found bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -82,6 +86,7 @@ func (c *Cache) Get(key blocks.Key) (data []byte, checksum [32]byte, found bool)
 	return it.data, it.checksum, true
 }
 
+// Has reports whether key is cached. It does not change recency.
 func (c *Cache) Has(key blocks.Key) bool {
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -89,6 +94,7 @@ func (c *Cache) Has(key blocks.Key) bool {
 	return found
 }
 
+// UsedBytes is the total size of blocks currently stored.
 func (c *Cache) UsedBytes() int64 {
 	c.lock.Lock()
 	defer c.lock.Unlock()

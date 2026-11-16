@@ -19,7 +19,7 @@ type Client struct {
 	connections map[string]*rpc.Client
 }
 
-// fixed membership for sprint 1
+// NewClient talks to a fixed set of store nodes. Each block is written to two of them.
 func NewClient(computers []string) *Client {
 	return &Client{
 		ring:        NewRing(computers, 64),
@@ -29,11 +29,12 @@ func NewClient(computers []string) *Client {
 	}
 }
 
+// Owners returns the store nodes that should hold key, primary first.
 func (c *Client) Owners(key blocks.Key) []string {
 	return c.ring.Owners(key, c.copies)
 }
 
-// error only if no owner saved it
+// Put writes the block to every owner. It succeeds when at least one owner stores it.
 func (c *Client) Put(key blocks.Key, data []byte) error {
 	args := PutArgs{Key: key, Data: data, Checksum: sha256.Sum256(data)}
 	saved := false
@@ -51,6 +52,7 @@ func (c *Client) Put(key blocks.Key, data []byte) error {
 	return nil
 }
 
+// Get tries each owner in order and skips a reply whose bytes do not match its checksum.
 func (c *Client) Get(key blocks.Key) (data []byte, found bool) {
 	for _, computer := range c.Owners(key) {
 		var reply GetReply
@@ -66,6 +68,7 @@ func (c *Client) Get(key blocks.Key) (data []byte, found bool) {
 	return nil, false
 }
 
+// Has reports whether any owner still has the key. It does not check the bytes.
 func (c *Client) Has(key blocks.Key) bool {
 	for _, computer := range c.Owners(key) {
 		var reply HasReply
@@ -105,6 +108,7 @@ func (c *Client) call(computer, function string, args, reply interface{}) error 
 	}
 
 	if err != nil {
+		// Drop the connection. A late reply on a timed-out call would otherwise land on the next request.
 		c.lock.Lock()
 		delete(c.connections, computer)
 		c.lock.Unlock()

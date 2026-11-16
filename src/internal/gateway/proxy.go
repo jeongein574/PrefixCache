@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"p3/internal/blocks"
+	"p3/internal/chat"
 )
 
 // Backend is one configured inference server.
@@ -19,20 +22,36 @@ type Backend struct {
 type Gateway struct {
 	policy   Policy
 	backends []Backend
+	tree     *Tree
+	load     *Loads
 	client   *http.Client
 }
 
 // New builds a gateway that reuses one HTTP client for every backend call.
-func New(policy Policy, backends []Backend) *Gateway {
+// tree and load may be nil; they are created empty so every policy can record routes.
+func New(policy Policy, backends []Backend, tree *Tree, load *Loads) *Gateway {
+	if tree == nil {
+		tree = NewTree()
+	}
+	if load == nil {
+		load = NewLoads()
+	}
 	return &Gateway{
 		policy:   policy,
 		backends: backends,
+		tree:     tree,
+		load:     load,
 		client: &http.Client{
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 32,
 			},
 		},
 	}
+}
+
+// Dispatched records that id will hold keys. A stale entry only costs a recompute.
+func (g *Gateway) Dispatched(id BackendID, keys []blocks.Key) {
+	g.tree.Add(id, keys)
 }
 
 // ParseBackends parses "b1=127.0.0.1:9001,b2=127.0.0.1:9002".
@@ -65,6 +84,7 @@ func ParseBackends(spec string) ([]Backend, error) {
 	return out, nil
 }
 
+// live lists every configured backend. Failure detection is not wired yet, so all of them count as up.
 func (g *Gateway) live() []BackendID {
 	ids := make([]BackendID, len(g.backends))
 	for i, b := range g.backends {
@@ -73,6 +93,7 @@ func (g *Gateway) live() []BackendID {
 	return ids
 }
 
+// addr looks up the base URL for the backend the policy just chose.
 func (g *Gateway) addr(id BackendID) (string, bool) {
 	for _, b := range g.backends {
 		if b.ID == id {
@@ -95,16 +116,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decision, err := g.policy.Route(nil, g.live())
+	// A body that does not parse still needs a route. It hashes to no blocks, so any live backend is fine.
+	req, err := chat.Parse(body)
+	if err != nil {
+		req = chat.Request{}
+	}
+	keys := blocks.Split(chat.Text(req.Messages))
+
+	decision, err := g.policy.Route(keys, g.live())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+	// Record the prefix before the call. The tree is only a hint: a stale entry costs a recompute, not a wrong reply.
+	g.Dispatched(decision.Backend, keys)
 	base, ok := g.addr(decision.Backend)
 	if !ok {
 		http.Error(w, "routed backend is not configured", http.StatusBadGateway)
 		return
 	}
+	// Count this request as in flight until the handler returns, including when the upstream call fails.
+	g.load.Inc(decision.Backend)
+	defer g.load.Dec(decision.Backend)
 
 	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
@@ -123,9 +156,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
+	for _, header := range []string{chat.HeaderMemory, chat.HeaderStore, chat.HeaderRecomputed} {
+		if v := resp.Header.Get(header); v != "" {
+			w.Header().Set(header, v)
+		}
+	}
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(resp.StatusCode)
 
+	// Copy the upstream body in small pieces and flush each one so tokens are not held until the stream ends.
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 1024)
 	for {

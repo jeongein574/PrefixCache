@@ -11,6 +11,7 @@ import (
 	"p3/internal/kvstore"
 )
 
+// main starts one RAM-backed store node and blocks until Ctrl+C, then closes its listener.
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7001", "listen addr")
 	limitMB := flag.Int64("limit-mb", 512, "memory limit (MB)")

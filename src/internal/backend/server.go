@@ -5,15 +5,42 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"p3/internal/blocks"
+	"p3/internal/chat"
+	"p3/internal/lru"
 )
+
+// fakeBlockBytes is the opaque KV blob size. Sleep, not this size, is the prefill cost.
+const fakeBlockBytes = 4096
 
 // Server streams a mock completion for the posted chat prompt.
 type Server struct {
 	ID            string
 	TokenInterval time.Duration
+	Cache         *Backend
+
+	mu sync.Mutex
+}
+
+// NewServer builds a backend with a local LRU. store may be nil.
+func NewServer(id string, tokenInterval, recompute time.Duration, memoryBytes int64, store Store) *Server {
+	return &Server{
+		ID:            id,
+		TokenInterval: tokenInterval,
+		Cache: &Backend{
+			Memory:        lru.New(memoryBytes),
+			Store:         store,
+			BlockSize:     fakeBlockBytes,
+			RecomputeCost: recompute,
+		},
+	}
 }
 
 // Handler is the HTTP surface the gateway proxies to. Health is for startup checks; chat completions is the request the client sent.
@@ -52,16 +79,7 @@ type delta struct {
 	Content string `json:"content,omitempty"`
 }
 
-type chatRequest struct {
-	Messages []chatMessage `json:"messages"`
-}
-
-type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-// completions handles the forwarded chat request. It reads the prompt and streams a mock reply back through the gateway to the client.
+// completions handles the forwarded chat request. It prefills block keys, waits out recomputed blocks, then streams the reply.
 func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -73,19 +91,29 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var req chatRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	req, err := chat.Parse(body)
+	if err != nil {
 		http.Error(w, "invalid chat request", http.StatusBadRequest)
 		return
 	}
 
-	flusher, _ := w.(http.Flusher)
+	keys := blocks.Split(chat.Text(req.Messages))
+	s.mu.Lock()
+	result := s.Cache.Prefill(keys)
+	s.mu.Unlock()
+
+	log.Printf("backend %s prefill memory=%d store=%d recomputed=%d", s.ID, result.FromMemory, result.FromStore, result.Recomputed)
+	w.Header().Set(chat.HeaderMemory, strconv.Itoa(result.FromMemory))
+	w.Header().Set(chat.HeaderStore, strconv.Itoa(result.FromStore))
+	w.Header().Set(chat.HeaderRecomputed, strconv.Itoa(result.Recomputed))
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
 
-	// Not prefill. A deterministic reply so a client can see the prompt came back.
-	parts := streamParts(fmt.Sprintf("mock completion from %s: %s", s.ID, userPrompt(req)))
+	// Headers stay buffered until the first write, so this wait is part of TTFT.
+	time.Sleep(time.Duration(result.Recomputed) * s.Cache.RecomputeCost)
+
+	flusher, _ := w.(http.Flusher)
+	parts := streamParts(fmt.Sprintf("mock completion from %s: %s", s.ID, chat.UserText(req.Messages)))
 	for i, part := range parts {
 		if i > 0 {
 			time.Sleep(s.TokenInterval)
@@ -112,19 +140,6 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 	if flusher != nil {
 		flusher.Flush()
 	}
-}
-
-// userPrompt picks the text the client asked about, so the streamed reply can show that this request survived the round trip.
-func userPrompt(req chatRequest) string {
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if req.Messages[i].Role == "user" && req.Messages[i].Content != "" {
-			return req.Messages[i].Content
-		}
-	}
-	if n := len(req.Messages); n > 0 {
-		return req.Messages[n-1].Content
-	}
-	return ""
 }
 
 // streamParts splits the reply into word-sized pieces so the gateway can flush tokens to the client one at a time.
