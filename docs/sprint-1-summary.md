@@ -6,7 +6,7 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 |---|---|
 | **Partner 1** | Ein Jeong, einj |
 | **Partner 2** | Eugene Hwang, eugenehw |
-| **Commit summarized** | [Commit hash of the state this summary describes] |
+| **Commit summarized** | 912710c |
 
 ## 1. Sprint goals and status
 
@@ -73,18 +73,16 @@ The test cases cause the failure using the fault transport (drop, delay, partiti
 
 *Which metrics do you measure, and which parameters do you vary (for example load, cluster size, or fault rate)? What is the status of your benchmark code? For Sprint 2, include preliminary results as a small table or graph. Also tell us how to run the benchmarks.*
 
-(((((Eugene: rerun after radix tree and update)))))
-
-Current numbers (`./scripts/compare.sh` then `python3 scripts/summarize.py`):
+These numbers are from one sequential pass of `./scripts/compare.sh` (16 conversations, 4 turns) summarized by `python3 scripts/summarize.py`. The load generator sends one request at a time. Almost every block was served from a backend's local cache, so the store recorded no hits in this run. Concurrent Poisson arrivals are Sprint 2.
 
 | Mode | p50 (ms) | p99 (ms) | Local hit | Store hit | Recomputed |
 |---|---|---|---|---|---|
-| random, no store | 42 | 382 | 76% | 0% | 158 |
-| least-loaded, no store | 22 | 184 | 89% | 0% | 72 |
-| cache-aware, no store | 22 | 189 | 89% | 0% | 72 |
-| random, store | 23 | 190 | 75% | 14% | 72 |
-| least-loaded, store | 23 | 262 | 89% | 0% | 72 |
-| cache-aware, store | 23 | 191 | 89% | 0% | 72 |
+| random, no store | 1 | 43 | 99% | 0% | 10 |
+| least-loaded, no store | 2 | 65 | 99% | 0% | 6 |
+| cache-aware, no store | 2 | 23 | 99% | 0% | 5 |
+| random, store | 2 | 23 | 100% | 0% | 3 |
+| least-loaded, store | 1 | 42 | 99% | 0% | 4 |
+| cache-aware, store | 0 | 41 | 99% | 0% | 5 |
 
 ## 5. Demonstration application (Goal 3)
 
@@ -99,6 +97,7 @@ We have not started yet. Our plan is to implement a chat CLI and a live view tha
 | **Partner** | **Main contributions this sprint** |
 |---|---|
 | Ein | KV cache (block keys, LRU, hash ring, store nodes, client, backend prefill), fault transport, fault tests, benchmark summary script |
+| Eugene | Gateway: chained-key radix tree, cache-aware, least-loaded, round-robin, and random policies, streaming proxy with retry before the first token. Mock backend HTTP server wired to prefill. Load generator that replays a shared prefix and records TTFT |
 
 ## 7. Goals for the next sprint
 
@@ -121,3 +120,5 @@ We have not started yet. Our plan is to implement a chat CLI and a live view tha
 ## 8. Risks and questions for course staff
 
 *What could stop you from meeting your goals? Is there anything you would like our feedback on?*
+
+The main Sprint 2 risk is the replicated index and SWIM membership, which the retry path and the store do not depend on yet. If time runs short we will cut duplicate/reorder faults and the long churn run before cutting membership or the index, since those are what the safety properties are about.
