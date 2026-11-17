@@ -44,6 +44,22 @@ func TestCacheAwareFallsBackWhenBusy(t *testing.T) {
 	}
 }
 
+// TestRoundRobinCycles checks that calls walk the live list and then start over.
+func TestRoundRobinCycles(t *testing.T) {
+	policy := &RoundRobinPolicy{}
+	live := []BackendID{"b1", "b2", "b3"}
+	want := []BackendID{"b1", "b2", "b3", "b1"}
+	for i, id := range want {
+		got, err := policy.Route(nil, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Backend != id {
+			t.Fatalf("call %d got %s, want %s", i, got.Backend, id)
+		}
+	}
+}
+
 // TestLeastLoaded checks that routing ignores keys and picks the backend with fewer in-flight requests.
 func TestLeastLoaded(t *testing.T) {
 	loads := NewLoads()

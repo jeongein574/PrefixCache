@@ -12,7 +12,7 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	backends := flag.String("backends", "", "comma-separated id=host:port list")
-	policyName := flag.String("policy", "random", "routing policy: random, least-loaded, or cache-aware")
+	policyName := flag.String("policy", "random", "routing policy: random, round-robin, least-loaded, or cache-aware")
 	margin := flag.Int("load-margin", 2, "cache-aware falls back to least-loaded when the best backend is busier by at least this many requests")
 	flag.Parse()
 
@@ -27,6 +27,8 @@ func main() {
 	switch *policyName {
 	case "random":
 		policy = gateway.RandomPolicy{}
+	case "round-robin":
+		policy = &gateway.RoundRobinPolicy{}
 	case "least-loaded":
 		policy = gateway.LeastLoadedPolicy{Loads: loads}
 	case "cache-aware":

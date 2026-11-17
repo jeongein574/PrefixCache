@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"math/rand"
+	"sync"
 
 	"p3/internal/blocks"
 )
@@ -31,6 +32,25 @@ func (RandomPolicy) Route(_ []blocks.Key, live []BackendID) (Decision, error) {
 		return Decision{}, errors.New("no live backend")
 	}
 	return Decision{Backend: live[rand.Intn(len(live))]}, nil
+}
+
+// RoundRobinPolicy cycles through live backends in the order they are passed.
+// The counter is shared across requests, so the value must be a pointer.
+type RoundRobinPolicy struct {
+	mu   sync.Mutex
+	next int
+}
+
+// Route ignores keys and returns the next live backend, then advances the counter.
+func (p *RoundRobinPolicy) Route(_ []blocks.Key, live []BackendID) (Decision, error) {
+	if len(live) == 0 {
+		return Decision{}, errors.New("no live backend")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id := live[p.next%len(live)]
+	p.next++
+	return Decision{Backend: id}, nil
 }
 
 // LeastLoadedPolicy sends the request to the live backend with the fewest in-flight requests.

@@ -15,7 +15,7 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 | **Goal** | **Status** |
 |---|---|
 | Single gateway: radix tree over chained block keys | Done |
-| Single gateway: cache-aware, least-loaded, and round-robin | Done (random instead of round robin) |
+| Single gateway: cache-aware, least-loaded, and round-robin | Done |
 | Single gateway: proxy and retry | Done |
 | Mock LLM backend: local block LRU | Done |
 | Mock LLM backend: prefill-cost model | Done |
@@ -44,7 +44,7 @@ Eviction events have not been added since the CRDT index has not been implemente
 In terms of design decisions, we decided to split prompts into 64-character blocks, with chained keys so that a match on block i means blocks 1 to i also match. The blocks package is used in both the gateway and cache so the keys can match across all components. Store nodes keep blocks with an LRU limit since evicted blocks can be recomputed any time. Every block is stored on 2 nodes and it uses a hash ring with 64 virtual nodes. This is to avoid losing data after crash, and the virtual nodes keep load even when a node is added. In the client, a dead node, timeout or bad checksum are all returned as a miss to prevent waiting or returning bad data. 
 
 One change from the proposal is that checksum verification was initially marked as part of Sprint 2 but has already been implemented during this sprint, since the client needs it to fall back to the backup copy safely.
-(((((Eugene: mention why random instead of round robin)))))
+Random stays alongside round-robin. Round-robin is the proposal's third policy and cycles through backends in configured order. Random ignores load and cache and picks uniformly, so it is the baseline the other policies are compared against.
 
 Our remaining parts of core component include SWIM membership and store rebalancing when nodes join or leave, which will be completed in Sprint 2. 
 
@@ -61,7 +61,7 @@ Our tests follow the failure model we created as part of the design doc:
 | Backend crashes | S1, S6 | Sprint 2 |
 | Backend restarts with an empty cache | S3, S4 | Sprint 2 |
 | Gateway crashes and restarts | S5 | Sprint 2 |
-| Backend dies before first token | S1 | [Eugene] |
+| Backend dies before first token | S1 | gateway retries the next backend (`TestRetryBeforeFirstToken`); no switch after the first body byte (`TestNoRetryAfterFirstByte`) |
 | One store node crashes | K3, K4 | kill 1 node, get all blocks from backups |
 | Backend can't reach the store | K4, K5 | cut off the whole store, backend recomputes and gets the same result |
 | Corrupted block in transit | K1 | send a block with a bad checksum, not saved by node |

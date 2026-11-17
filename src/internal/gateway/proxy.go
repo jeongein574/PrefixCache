@@ -104,6 +104,7 @@ func (g *Gateway) addr(id BackendID) (string, bool) {
 }
 
 // ServeHTTP accepts POST /v1/chat/completions and streams the chosen backend's body back.
+// A backend that dies before the first body byte is skipped, and the same policy picks the next one.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
 		http.NotFound(w, r)
@@ -123,36 +124,89 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := blocks.Split(chat.Text(req.Messages))
 
-	decision, err := g.policy.Route(keys, g.live())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
+	// Candidates are this request only. A failure does not remove a backend from the configured set.
+	candidates := append([]BackendID(nil), g.live()...)
+	for len(candidates) > 0 {
+		decision, err := g.policy.Route(keys, candidates)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		base, ok := g.addr(decision.Backend)
+		if !ok {
+			candidates = dropBackend(candidates, decision.Backend)
+			continue
+		}
+		if !g.proxyOnce(w, r, base, body, decision.Backend, keys) {
+			return
+		}
+		candidates = dropBackend(candidates, decision.Backend)
 	}
-	// Record the prefix before the call. The tree is only a hint: a stale entry costs a recompute, not a wrong reply.
-	g.Dispatched(decision.Backend, keys)
-	base, ok := g.addr(decision.Backend)
-	if !ok {
-		http.Error(w, "routed backend is not configured", http.StatusBadGateway)
-		return
-	}
-	// Count this request as in flight until the handler returns, including when the upstream call fails.
-	g.load.Inc(decision.Backend)
-	defer g.load.Dec(decision.Backend)
+	http.Error(w, "no live backend", http.StatusServiceUnavailable)
+}
+
+// proxyOnce forwards one attempt. It returns true when that backend failed before any body byte.
+func (g *Gateway) proxyOnce(w http.ResponseWriter, r *http.Request, base string, body []byte, id BackendID, keys []blocks.Key) bool {
+	// Count this attempt until it returns, so the next Route sees the failure as finished.
+	g.load.Inc(id)
+	defer g.load.Dec(id)
 
 	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+		return r.Context().Err() == nil
 	}
 	upstream.Header.Set("Content-Type", "application/json")
 
 	resp, err := g.client.Do(upstream)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+		return r.Context().Err() == nil
 	}
 	defer resp.Body.Close()
 
+	// A 4xx is the client's request, so another backend would reject it too.
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		writeUpstream(w, resp)
+		_, _ = io.Copy(w, resp.Body)
+		return false
+	}
+	if resp.StatusCode >= 500 {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return true
+	}
+
+	// Hold the response until the first body byte. Headers sent earlier cannot be retried.
+	buf := make([]byte, 1024)
+	n, readErr := resp.Body.Read(buf)
+	if n == 0 {
+		return r.Context().Err() == nil
+	}
+	writeUpstream(w, resp)
+	if _, err := w.Write(buf[:n]); err != nil {
+		return false
+	}
+	flush(w)
+	// Record only the backend that actually started streaming. A dead one holds nothing.
+	g.Dispatched(id, keys)
+	if readErr != nil {
+		return false
+	}
+
+	for {
+		n, readErr = resp.Body.Read(buf)
+		if n > 0 {
+			if _, err := w.Write(buf[:n]); err != nil {
+				return false
+			}
+			flush(w)
+		}
+		if readErr != nil {
+			return false
+		}
+	}
+}
+
+// writeUpstream copies the status and the headers the client is meant to see.
+func writeUpstream(w http.ResponseWriter, resp *http.Response) {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
@@ -163,22 +217,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(resp.StatusCode)
+}
 
-	// Copy the upstream body in small pieces and flush each one so tokens are not held until the stream ends.
-	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, err := w.Write(buf[:n]); err != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
-		if readErr != nil {
-			return
+// flush pushes any buffered bytes so the client sees each token as it arrives.
+func flush(w http.ResponseWriter) {
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// dropBackend removes id from this request's candidates. The configured backend list stays as it is.
+func dropBackend(ids []BackendID, id BackendID) []BackendID {
+	out := make([]BackendID, 0, len(ids))
+	for _, candidate := range ids {
+		if candidate != id {
+			out = append(out, candidate)
 		}
 	}
+	return out
 }
