@@ -1,4 +1,4 @@
-// fault injection: drop, delay, bandwidth cap, partition
+// fault injection: drop, delay, bandwidth cap, partition, dup, reorder
 // dup/reorder later with gossip (sprint 2)
 
 package transport
@@ -16,13 +16,16 @@ var (
 )
 
 type Faults struct {
-	mu       sync.Mutex
-	rng      *rand.Rand
-	dropRate float64
-	delay    time.Duration
-	jitter   time.Duration
-	bps      int64 // 0=no cap
-	cut      map[string]bool
+	mu       	 sync.Mutex
+	rng      	 *rand.Rand
+	dropRate 	 float64
+	delay    	 time.Duration
+	jitter   	 time.Duration
+	bps          int64 // 0=no cap
+	cut      	 map[string]bool
+	dupRate      float64
+	reorderRate  float64
+	reorderDelay time.Duration
 }
 
 func New(seed int64) *Faults {
@@ -45,6 +48,18 @@ func (f *Faults) SetBandwidth(bytesPerSec int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bps = bytesPerSec
+}
+
+func (f *Faults) SetDuplicate(rate float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dupRate = rate
+}
+
+func (f *Faults) SetReorder(rate float64, maxDelay time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reorderRate, f.reorderDelay = rate, maxDelay
 }
 
 func (f *Faults) Partition(addrs ...string) {
