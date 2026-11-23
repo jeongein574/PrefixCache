@@ -55,3 +55,20 @@ func TestBlockTooBig(t *testing.T) {
 		t.Errorf("101 byte block accepted into 100 byte cache")
 	}
 }
+
+// remove frees the bytes and doesn't count as an eviction
+func TestRemove(t *testing.T) {
+	c := New(1000)
+	evicted := 0
+	c.OnEvict = func(blocks.Key) { evicted++ }
+	c.Add(testKey(1), make([]byte, 100))
+	c.Add(testKey(2), make([]byte, 100))
+	c.Remove(testKey(1))
+
+	if c.Has(testKey(1)) || c.UsedBytes() != 100 || len(c.Keys()) != 1 {
+		t.Fatalf("remove failed, used %d", c.UsedBytes())
+	}
+	if evicted != 0 {
+		t.Fatal("remove called OnEvict")
+	}
+}

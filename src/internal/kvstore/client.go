@@ -7,8 +7,10 @@ import (
 	"net/rpc"
 	"sync"
 	"time"
+	"strings"
 
 	"p3/internal/blocks"
+	"p3/internal/membership"
 )
 
 type Client struct {
@@ -33,7 +35,39 @@ func NewClient(computers []string) *Client {
 
 // Owners returns the store nodes that should hold key, primary first.
 func (c *Client) Owners(key blocks.Key) []string {
-	return c.ring.Owners(key, c.copies)
+	c.lock.Lock()
+	ring := c.ring
+	c.lock.Unlock()
+	return ring.Owners(key, c.copies)
+}
+
+// swap in a new ring when store members change
+func (c *Client) SetNodes(addrs []string) {
+	ring := NewRing(addrs, 64)
+	c.lock.Lock()
+	c.ring = ring
+	c.lock.Unlock()
+}
+
+// keep the ring in sync with live store members, returns a stop func
+func (c *Client) Follow(m *membership.Node, every time.Duration) func() {
+	stop := make(chan struct{})
+	go func() {
+		last := ""
+		for {
+			live := m.LiveWith("store")
+			if key := strings.Join(live, ","); key != last {
+				last = key
+				c.SetNodes(live)
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(every):
+			}
+		}
+	}()
+	return func() { close(stop) }
 }
 
 // Put writes the block to every owner. It succeeds when at least one owner stores it.

@@ -18,6 +18,7 @@ type Member struct {
 	Addr        string
 	Incarnation uint64
 	State       State
+	Role        string
 }
 
 func newer(a, b Member) bool {

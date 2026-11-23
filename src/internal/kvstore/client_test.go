@@ -11,6 +11,7 @@ import (
 
 	"p3/internal/blocks"
 	"p3/internal/transport"
+	"p3/internal/membership"
 )
 
 // start n nodes + a client, stopped at end of test
@@ -292,5 +293,144 @@ func TestHealReconnects(t *testing.T) {
 	f.HealAll()
 	if _, found := client.Get(k); !found {
 		t.Fatal("still missing after heal")
+	}
+}
+
+// fast swim timings for rebalance tests
+func swimConfig() membership.Config {
+	return membership.Config{
+		Period:         30 * time.Millisecond,
+		PingTimeout:    10 * time.Millisecond,
+		SuspectTimeout: 300 * time.Millisecond,
+		IndirectK:      2,
+	}
+}
+
+// store node in the swim cluster
+func startMember(t *testing.T, seeds []string) *Node {
+	n, err := StartNode("127.0.0.1:0", 1<<24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.JoinCluster(seeds, swimConfig()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(n.Stop)
+	return n
+}
+
+// every key is on exactly its owners under addrs
+func placedRight(nodes []*Node, addrs []string, keys []blocks.Key) bool {
+	ring := NewRing(addrs, 64)
+	for _, k := range keys {
+		owners := ring.Owners(k, 2)
+		for _, n := range nodes {
+			if n.Cache.Has(k) != contains(owners, n.Addr) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func addrsOf(nodes []*Node) []string {
+	var out []string
+	for _, n := range nodes {
+		out = append(out, n.Addr)
+	}
+	return out
+}
+
+// K6 new node joins, its blocks move to it, about 1/N move, reads use new owners
+func TestRebalanceJoin(t *testing.T) {
+	a := startMember(t, nil)
+	nodes := []*Node{a, startMember(t, []string{a.Addr}), startMember(t, []string{a.Addr})}
+	waitUntil(t, "3 stores", func() bool { return len(a.member.LiveWith("store")) == 3 })
+
+	client := NewClient(addrsOf(nodes))
+	keys := randKeys(300, 40)
+	for _, k := range keys {
+		client.Put(k, blockData(k))
+	}
+
+	nodes = append(nodes, startMember(t, []string{a.Addr}))
+	waitUntil(t, "blocks on new owners", func() bool { return placedRight(nodes, addrsOf(nodes), keys) })
+
+	client.SetNodes(addrsOf(nodes))
+	for _, k := range keys {
+		if data, ok := client.Get(k); !ok || !bytes.Equal(data, blockData(k)) {
+			t.Fatalf("lost %v after join", k)
+		}
+	}
+
+	var moved int64
+	for _, n := range nodes {
+		moved += n.Moved()
+	}
+	frac := float64(moved) / float64(len(keys)*2)
+	t.Logf("3 to 4 nodes moved %.1f%% of copies", frac*100)
+	if frac > 0.5 {
+		t.Fatalf("moved %.1f%%, too many", frac*100)
+	}
+}
+
+// K3 over time, after one crash blocks get re-copied so a second crash loses nothing
+func TestRereplicateAfterCrash(t *testing.T) {
+	a := startMember(t, nil)
+	nodes := []*Node{a}
+	for i := 0; i < 3; i++ {
+		nodes = append(nodes, startMember(t, []string{a.Addr}))
+	}
+	waitUntil(t, "4 stores", func() bool { return len(a.member.LiveWith("store")) == 4 })
+
+	client := NewClient(addrsOf(nodes))
+	keys := randKeys(200, 41)
+	for _, k := range keys {
+		client.Put(k, blockData(k))
+	}
+
+	nodes[3].Stop()
+	alive := nodes[:3]
+	waitUntil(t, "2 copies again", func() bool { return placedRight(alive, addrsOf(alive), keys) })
+
+	nodes[2].Stop()
+	client.SetNodes(addrsOf(nodes[:2]))
+	for _, k := range keys {
+		if data, ok := client.Get(k); !ok || !bytes.Equal(data, blockData(k)) {
+			t.Fatalf("lost %v after 2 crashes", k)
+		}
+	}
+}
+
+// client follows swim and sends reads to the new owners
+func TestClientFollows(t *testing.T) {
+	a := startMember(t, nil)
+	b := startMember(t, []string{a.Addr})
+
+	watcher, err := membership.Start("127.0.0.1:0", []string{a.Addr}, swimConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Stop()
+	client := NewClient(nil)
+	defer client.Follow(watcher, 30*time.Millisecond)()
+
+	k := randKeys(1, 42)[0]
+	waitUntil(t, "client sees 2 stores", func() bool { return len(client.Owners(k)) == 2 })
+	if err := client.Put(k, blockData(k)); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Cache.Has(k) || !b.Cache.Has(k) {
+		t.Fatal("put didn't reach both stores")
 	}
 }
