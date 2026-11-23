@@ -197,3 +197,22 @@ func TestRestartNewIncarnation(t *testing.T) {
 		t.Fatal("OnChange never saw dead")
 	}
 }
+
+// LiveWith only returns members with that role
+func TestRoles(t *testing.T) {
+	store := testConfig(nil)
+	store.Role = "store"
+	backend := testConfig(nil)
+	backend.Role = "backend"
+
+	a, _ := Start("127.0.0.1:0", nil, store)
+	b, _ := Start("127.0.0.1:0", []string{a.Addr()}, store)
+	c, _ := Start("127.0.0.1:0", []string{a.Addr()}, backend)
+	defer a.Stop()
+	defer b.Stop()
+	defer c.Stop()
+
+	waitFor(t, 3*time.Second, "2 stores and 1 backend", func() bool {
+		return len(c.LiveWith("store")) == 2 && len(a.LiveWith("backend")) == 1
+	})
+}

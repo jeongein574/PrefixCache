@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math/rand"
 	"net"
+	"sort"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ type Config struct {
 	PingTimeout    time.Duration
 	SuspectTimeout time.Duration
 	IndirectK      int // members asked to probe on our behalf
+	Role           string
 
 	Faults   *transport.Faults // nil uses plain UDP
 	OnChange func(Member)      // invoked every membership update
@@ -78,10 +80,10 @@ func Start(addr string, seeds []string, cfg Config) (*Node, error) {
 		stop:        make(chan struct{}),
 	}
 	// incarnation is the start time so a restarted node always gets a higher one
-	n.members[n.addr] = Member{n.addr, uint64(time.Now().UnixNano()), Alive}
+	n.members[n.addr] = Member{n.addr, uint64(time.Now().UnixNano()), Alive, cfg.Role}
 	for _, s := range seeds {
 		if s != n.addr {
-			n.members[s] = Member{s, 0, Alive}
+			n.members[s] = Member{Addr: s, State: Alive}
 		}
 	}
 
@@ -118,6 +120,20 @@ func (n *Node) Live() []string {
 			out = append(out, a)
 		}
 	}
+	return out
+}
+
+// live members with the given role, sorted
+func (n *Node) LiveWith(role string) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []string
+	for a, m := range n.members {
+		if m.State != Dead && m.Role == role {
+			out = append(out, a)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -299,7 +315,7 @@ func (n *Node) send(to string, m msg) {
 		return
 	}
 	m.From = n.addr
-	m.Members = n.Members() 
+	m.Members = n.Members()
 	b, _ := json.Marshal(m)
 	n.conn.WriteTo(b, addr)
 }
