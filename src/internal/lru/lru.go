@@ -112,3 +112,25 @@ func (c *Cache) Damage(key blocks.Key) {
 		it.data = broken
 	}
 }
+
+// all keys, newest first
+func (c *Cache) Keys() []blocks.Key {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	var keys []blocks.Key
+	for e := c.order.Front(); e != nil; e = e.Next() {
+		keys = append(keys, e.Value.(*item).key)
+	}
+	return keys
+}
+
+// remove a block that moved to another node (not an eviction, so no OnEvict)
+func (c *Cache) Remove(key blocks.Key) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	if e, ok := c.byKey[key]; ok {
+		c.order.Remove(e)
+		delete(c.byKey, key)
+		c.usedBytes -= int64(len(e.Value.(*item).data))
+	}
+}
