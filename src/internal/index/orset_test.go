@@ -69,3 +69,36 @@ func TestConcurrentAddSurvivesRemove(t *testing.T) {
 	same(t, a.Merge(b).Entries(), want)
 	same(t, b.Merge(a).Entries(), want)
 }
+
+// TestDeltaToEmptyPeer checks that a peer with no clock receives every live dot.
+func TestDeltaToEmptyPeer(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	a.Add(e2)
+
+	same(t, a.Delta(New("b")).Entries(), map[Entry]int{e1: 1, e2: 1})
+}
+
+// TestDeltaSkipsSeenDots checks that a peer who already merged the first add only receives the next one.
+func TestDeltaSkipsSeenDots(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	peer := a.Merge(New("b"))
+	a.Add(e2)
+
+	same(t, a.Delta(peer).Entries(), map[Entry]int{e2: 1})
+}
+
+// TestDeltaOmitsRemoved checks that a removed dot is not offered to a peer who has not seen it.
+func TestDeltaOmitsRemoved(t *testing.T) {
+	e := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	a := New("a")
+	a.Add(e)
+	a.Remove(e)
+
+	same(t, a.Delta(New("b")).Entries(), map[Entry]int{})
+}

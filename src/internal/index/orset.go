@@ -86,6 +86,27 @@ func (s *Index) Merge(other *Index) *Index {
 	return out
 }
 
+// Delta returns the dots in s that peer's clock does not cover.
+// A removed dot is absent. Dots the peer already saw are left out, even if s has since removed them.
+func (s *Index) Delta(peer *Index) *Index {
+	out := New(s.id)
+	for e, dots := range s.entries {
+		for d := range dots {
+			if peer.clock[d.replica] >= d.counter {
+				continue
+			}
+			if out.entries[e] == nil {
+				out.entries[e] = map[dot]struct{}{}
+			}
+			out.entries[e][d] = struct{}{}
+			if d.counter > out.clock[d.replica] {
+				out.clock[d.replica] = d.counter
+			}
+		}
+	}
+	return out
+}
+
 // Entries maps each live entry to how many adds are still in effect.
 func (s *Index) Entries() map[Entry]int {
 	out := make(map[Entry]int, len(s.entries))
