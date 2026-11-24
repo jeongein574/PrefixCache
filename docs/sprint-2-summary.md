@@ -2,10 +2,10 @@
 
 Use this template for both sprint summaries. For each sprint, commit a single summary to your GitHub repo and mark all partners. Please keep your submission under two pages.
 
-| **Sprint** | [1 or 2] |
+| **Sprint** | 2 |
 |---|---|
-| **Partner 1** | [Name, Andrew ID] |
-| **Partner 2** | [Name, Andrew ID] |
+| **Partner 1** | Ein Jeong, einj |
+| **Partner 2** | Eugene Hwang, eugenehw |
 | **Commit summarized** | [Commit hash of the state this summary describes] |
 
 ## 1. Sprint goals and status
@@ -14,8 +14,23 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Goal** | **Status** |
 |---|---|
+| SWIM membership with suspicion and incarnations, shared by all components | Done |
+| Replicated index: observed-remove set with version vectors | (((((Eugene))))) |
+| Gossip anti-entropy, gateway catch-up, incarnation fencing | (((((Eugene))))) |
+| Store rebalancing on join and leave | Done |
+| Checksum verification | Done (Sprint 1) |
+| History checker | Partial (K1, K2, K3, K5 done, S checks need the index) |
+| Tests for gateway crashes, partitions, and concurrent add/evict | Not done |
+| Tests for store and backend crashes and partitions | Done for store, (((((Eugene backend))))) |
+| Mock LLM backend: eviction events (from Sprint 1) | (((((Eugene))))) |
+| Fault-injecting transport: duplicate and reorder (from Sprint 1) | Done |
+| Load generator: Poisson arrivals and Zipf (from Sprint 1) | Done |
 
 *For any goal not done, say briefly why and what you will do about it.*
+
+Following the Sprint 1 feedback, the history checker only covers safety properties, and timing properties (K6, S5, S6) are measured in tests and benchmarks instead. The S checks and the gateway tests depend on the replicated index, so they are moved to the final sprint.
+
+(((((Eugene index status)))))
 
 ## 2. Core component (Goal 1)
 
@@ -25,13 +40,53 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 - *Did you make any changes to your specification from your proposal? If so, why?*
 - *How do you plan on implementing the remaining parts of your core component?*
 
+In terms of design decisions, SWIM runs over UDP and each message contains the full member list of the sender. Given that our cluster is small, this was actually simpler than just sending the deltas. A node uses its start time as its incarnation, so if it restarts it will always have a higher incarnation and the gateway can use that for fencing. All the members have a role (store, backend or gateway) so all the components can be in the same cluster. When the store members change, each store node sends its blocks to their new owners and deletes the ones it no longer owns. That way a new node only gets about 1/N of the blocks, and after a crash every block ends up with 2 copies again.
+
+One change from the proposal is how we read K3. We only count a miss as a violation if a replica returns not found, since a timeout under load is still an allowed miss under K4.
+
+(((((Eugene: index design and changes, including full state gossip instead of deltas)))))
+
+Our remaining parts of core component include having gateways and backends join SWIM and finishing the replicated index, which will be completed for the final submission.
+
 ## 3. Correctness testing (Goal 2)
 
 *In 1-2 paragraphs, explain the progress of your correctness testing. How have you begun to implement correctness tests, and how have you verified that your tests capture relevant aspects of your specification?*
 
+Our tests follow the failure model from the proposal:
+
+| Failure | Spec | Test |
+|---|---|---|
+| Messages dropped, delayed, duplicated, reordered | S2, S3, S5, K1 | drop 30% of store messages, no bad data. gossip (((((Eugene))))) |
+| Partition between gateways | S1, S2, S5 | (((((Eugene))))) |
+| Backend crashes | S1, S6 | swim marks it dead on all nodes in ~0.4s. gateway (((((Eugene))))) |
+| Backend restarts with an empty cache | S3, S4 | swim gives it a new incarnation. fencing (((((Eugene))))) |
+| Gateway crashes and restarts | S5 | (((((Eugene))))) |
+| Backend fails before first token | S1 | gateway retries the next backend |
+| Concurrent add and evict | S2, S3 | final sprint |
+| One store node crashes | K3, K4, K5 | kill 1 node, get all blocks from backups, blocks get copied again |
+| Backend to store partition | K4, K5 | cut off the whole store, backend recomputes, same result |
+| Corrupted block in transit | K1, K5 | bad checksum rejected |
+| Store node joins or leaves | K2, K6 | add a 4th node to 3, ~26% of copies move |
+| Random faults | K1, K2, K3, K5 | crash then 20% drops and delays, no violations in ~1900 events |
+
+We also added a history checker which logs store and backend events during a test and then checks K1, K2, K3 and K5 at the end. We've tested the checker itself by introducing some artificial bugs (e.g. a node returning corrupted data, a node forgetting blocks) and it caught both. All tests pass with the race detector (go test -race ./...).
+
 ## 4. Performance evaluation (Goal 2)
 
 *Which metrics do you measure, and which parameters do you vary (for example load, cluster size, or fault rate)? What is the status of your benchmark code? For Sprint 2, include preliminary results as a small table or graph. Also tell us how to run the benchmarks.*
+
+These numbers are from one run of `./scripts/sweep.sh` (32 conversations, 4 turns, Poisson arrivals, 8 system prompts selected via Zipf), summarized by `python3 scripts/summarize.py bin/sweep.txt`. With a large cache, cache-aware recomputes less than least-loaded (216 vs 290), and with the store both drop to 184 (which is the number of blocks that no backend had seen before). With a small cache (64KB), the store takes p50 from around 200ms down to 25ms.
+
+| Cache | Mode | p50 (ms) | p99 (ms) | Local hit | Store hit | Recomputed |
+|---|---|---|---|---|---|---|
+| 1024 KB | least-loaded, no store | 22 | 187 | 78% | 0% | 290 |
+| 1024 KB | cache-aware, no store | 22 | 186 | 84% | 0% | 216 |
+| 1024 KB | least-loaded, store | 23 | 191 | 80% | 7% | 184 |
+| 1024 KB | cache-aware, store | 23 | 191 | 84% | 2% | 184 |
+| 64 KB | least-loaded, no store | 202 | 243 | 21% | 0% | 1056 |
+| 64 KB | cache-aware, no store | 185 | 243 | 32% | 0% | 920 |
+| 64 KB | least-loaded, store | 25 | 191 | 20% | 67% | 184 |
+| 64 KB | cache-aware, store | 25 | 192 | 27% | 60% | 184 |
 
 ## 5. Demonstration application (Goal 3)
 
@@ -43,6 +98,8 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Partner** | **Main contributions this sprint** |
 |---|---|
+| Ein | SWIM membership, store rebalancing, dup/reorder faults, history checker and fault test, load generator updates, cache size benchmark |
+| Eugene | (((((Eugene))))) |
 
 ## 7. Goals for the next sprint
 
@@ -50,6 +107,17 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 | **Goal** | **Owner** |
 |---|---|
+| Finish the replicated index (gossip, catch-up, fencing) | Eugene |
+| Gateways and backends join SWIM and stop using dead backends | Eugene |
+| Tests for S2, S3, S4 and concurrent add/evict | Ein |
+| Add S safety checks to the history checker | Eugene |
+| Random fault runs that mix all faults | Both |
+| Store benchmarks (latency vs block size, throughput vs number of nodes) | Ein |
+| SWIM detection time vs packet loss, recovery after a store crash | Ein |
+| Gossip convergence time, cost of 1, 3 and 5 gateways | Eugene |
+| Demo, write-up and presentation | Both |
+
+If we run out of time we will cut the long churn run (S7), the index accuracy and the fetch vs recompute benchmark and just focus on the safety tests and the demo.
 
 ## 8. Risks and questions for course staff
 
