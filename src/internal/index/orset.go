@@ -86,6 +86,11 @@ func (s *Index) Merge(other *Index) *Index {
 	return out
 }
 
+// Contains reports whether e still has at least one add in effect.
+func (s *Index) Contains(e Entry) bool {
+	return len(s.entries[e]) > 0
+}
+
 // Entries maps each live entry to how many adds are still in effect.
 func (s *Index) Entries() map[Entry]int {
 	out := make(map[Entry]int, len(s.entries))
