@@ -11,6 +11,7 @@ import (
 
 	"p3/internal/blocks"
 	"p3/internal/membership"
+	"p3/internal/history"
 )
 
 type Client struct {
@@ -21,6 +22,7 @@ type Client struct {
 	lock        sync.Mutex
 	connections map[string]*rpc.Client
 	Dial func(addr string) (net.Conn, error) // tests use this for faults
+	History *history.Recorder 
 }
 
 // NewClient talks to a fixed set of store nodes. Each block is written to two of them.
@@ -73,16 +75,17 @@ func (c *Client) Follow(m *membership.Node, every time.Duration) func() {
 // Put writes the block to every owner. It succeeds when at least one owner stores it.
 func (c *Client) Put(key blocks.Key, data []byte) error {
 	args := PutArgs{Key: key, Data: data, Checksum: sha256.Sum256(data)}
-	saved := false
+	saved := 0
 
 	for _, computer := range c.Owners(key) {
 		var reply PutReply
 		err := c.call(computer, "Store.Put", args, &reply)
 		if err == nil && reply.Saved {
-			saved = true
+			saved++
 		}
 	}
-	if !saved {
+	c.History.Add(history.Event{Op: "put", Key: key, Sum: args.Checksum, N: saved})
+	if saved == 0 {
 		return errors.New("put failed on all owners")
 	}
 	return nil
@@ -90,17 +93,23 @@ func (c *Client) Put(key blocks.Key, data []byte) error {
 
 // Get tries each owner in order and skips a reply whose bytes do not match its checksum.
 func (c *Client) Get(key blocks.Key) (data []byte, found bool) {
+	notFound := 0
 	for _, computer := range c.Owners(key) {
 		var reply GetReply
 		err := c.call(computer, "Store.Get", GetArgs{Key: key}, &reply)
+		if err == nil && !reply.Found {
+			notFound++
+		}
 		if err != nil || !reply.Found {
 			continue
 		}
 		if sha256.Sum256(reply.Data) != reply.Checksum {
 			continue
 		}
+		c.History.Add(history.Event{Op: "get", Key: key, Sum: sha256.Sum256(reply.Data), Found: true})
 		return reply.Data, true
 	}
+	c.History.Add(history.Event{Op: "get", Key: key, N: notFound})
 	return nil, false
 }
 
@@ -125,6 +134,7 @@ func (c *Client) LongestPrefix(keys []blocks.Key) int {
 		}
 		count++
 	}
+	c.History.Add(history.Event{Op: "prefix", Keys: keys, N: count})
 	return count
 }
 
