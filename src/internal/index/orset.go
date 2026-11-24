@@ -1,0 +1,107 @@
+package index
+
+import "p3/internal/blocks"
+
+// Entry is one block a backend held at one incarnation.
+type Entry struct {
+	Backend     string
+	Incarnation uint64
+	Key         blocks.Key
+}
+
+// dot is one add of an entry. A later add of the same entry gets a new dot.
+type dot struct {
+	replica string
+	counter uint64
+}
+
+// Index is an observed-remove set. The clock records which dots each replica has seen.
+type Index struct {
+	id      string
+	clock   map[string]uint64
+	entries map[Entry]map[dot]struct{}
+}
+
+// New returns an empty index for one replica.
+func New(id string) *Index {
+	return &Index{
+		id:      id,
+		clock:   map[string]uint64{},
+		entries: map[Entry]map[dot]struct{}{},
+	}
+}
+
+// Add records that this replica now sees the entry. Each call gets its own dot.
+func (s *Index) Add(e Entry) {
+	s.clock[s.id]++
+	d := dot{replica: s.id, counter: s.clock[s.id]}
+	if s.entries[e] == nil {
+		s.entries[e] = map[dot]struct{}{}
+	}
+	s.entries[e][d] = struct{}{}
+}
+
+// Remove drops the dots of e that this replica can see. The clock stays, so those dots are not stored as tombstones.
+func (s *Index) Remove(e Entry) {
+	delete(s.entries, e)
+}
+
+// Merge returns the join of s and other without changing either one.
+// A dot covered by one clock but missing from that replica's set is a removal.
+func (s *Index) Merge(other *Index) *Index {
+	out := New(s.id)
+	for replica, n := range s.clock {
+		out.clock[replica] = n
+	}
+	for replica, n := range other.clock {
+		if n > out.clock[replica] {
+			out.clock[replica] = n
+		}
+	}
+
+	seen := map[Entry]struct{}{}
+	for e := range s.entries {
+		seen[e] = struct{}{}
+	}
+	for e := range other.entries {
+		seen[e] = struct{}{}
+	}
+	for e := range seen {
+		dots := map[dot]struct{}{}
+		for d := range s.entries[e] {
+			dots[d] = struct{}{}
+		}
+		for d := range other.entries[e] {
+			dots[d] = struct{}{}
+		}
+		for d := range dots {
+			if s.observedMissing(e, d) || other.observedMissing(e, d) {
+				delete(dots, d)
+			}
+		}
+		if len(dots) > 0 {
+			out.entries[e] = dots
+		}
+	}
+	return out
+}
+
+// Entries maps each live entry to how many adds are still in effect.
+func (s *Index) Entries() map[Entry]int {
+	out := make(map[Entry]int, len(s.entries))
+	for e, dots := range s.entries {
+		if len(dots) > 0 {
+			out[e] = len(dots)
+		}
+	}
+	return out
+}
+
+// observedMissing reports that s has already seen d and does not keep it on e.
+func (s *Index) observedMissing(e Entry, d dot) bool {
+	if s.clock[d.replica] < d.counter {
+		return false
+	}
+	_, ok := s.entries[e][d]
+	return !ok
+}
