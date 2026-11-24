@@ -18,7 +18,7 @@ for line in open(path):
         if not r.get("summary"):
             modes[cur].append(r)
 
-print(f"{'mode':32} {'n':>4} {'p50':>6} {'p99':>6} {'mem%':>6} {'store%':>7} {'recomp':>7}")
+print(f"{'mode':40} {'n':>4} {'p50':>6} {'p99':>6} {'mem%':>6} {'store%':>7} {'recomp':>7}")
 for mode, rs in modes.items():
     if not rs:
         continue
@@ -27,5 +27,5 @@ for mode, rs in modes.items():
     store = sum(r["store"] for r in rs)
     recomp = sum(r["recomputed"] for r in rs)
     total = mem + store + recomp
-    print(f"{mode:32} {len(rs):>4} {pct(ttft, .5):>6} {pct(ttft, .99):>6} "
+    print(f"{mode:40} {len(rs):>4} {pct(ttft, .5):>6} {pct(ttft, .99):>6} "
           f"{100 * mem / total:>5.0f}% {100 * store / total:>6.0f}% {recomp:>7}")

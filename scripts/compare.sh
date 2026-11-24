@@ -8,6 +8,10 @@ PORT="${GATEWAY_PORT:-18080}"
 OUT="${OUT:-$ROOT/bin/compare.txt}"
 CONV="${CONV:-16}"
 TURNS="${TURNS:-4}"
+RATE="${RATE:-10}"
+PROMPTS="${PROMPTS:-8}"
+POLICIES="${POLICIES:-random least-loaded cache-aware}"
+LABEL="${LABEL:-}"
 mkdir -p "$ROOT/bin"
 : >"$OUT"
 
@@ -40,7 +44,7 @@ for store in 0 1; do
       --conversations "$CONV" --turns "$TURNS" | tee -a "$OUT"
     kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    sleep 0.5
+    sleep 2
   done
 done
 

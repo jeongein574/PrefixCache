@@ -35,7 +35,7 @@ STORE_ADDRS=""
 if [[ "$STORE" == "1" ]]; then
   STORE_ADDRS="127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003"
   for i in 1 2 3; do
-    "$ROOT/bin/storenode" --addr "127.0.0.1:${port}" --limit-mb 512 --seeds "$STORE_ADDRS" &
+    "$ROOT/bin/storenode" --addr "127.0.0.1:$((7000 + i))" --limit-mb 512 --seeds "$STORE_ADDRS" &
   done
   # Wait until each store accepts TCP before backends start writing to it.
   for i in 1 2 3; do
