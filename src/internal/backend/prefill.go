@@ -11,7 +11,9 @@ import (
 	"math/rand"
 	"time"
 
+	"crypto/sha256"
 	"p3/internal/blocks"
+	"p3/internal/history"
 	"p3/internal/lru"
 )
 
@@ -30,6 +32,7 @@ type Backend struct {
 	// per block cost, set by mock backend. both 0 = always fetch
 	FetchCost     time.Duration // rtt + transfer
 	RecomputeCost time.Duration // prefill time for 16 tokens
+	History       *history.Recorder
 }
 
 // fetchIsCheaper reports whether reading the store beats recomputing the block.
@@ -92,6 +95,15 @@ func (b *Backend) Prefill(keys []blocks.Key) Result {
 		}
 		i++
 	}
+
+	// 4. hash output for the K5 check
+	h := sha256.New()
+	for _, blk := range result.Blocks {
+		h.Write(blk)
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	b.History.Add(history.Event{Op: "prefill", Keys: keys, Sum: sum})
 	return result
 }
 

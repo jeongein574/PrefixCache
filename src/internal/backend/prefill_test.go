@@ -2,11 +2,13 @@ package backend
 
 import (
 	"bytes"
+	"math/rand"
 	"strings"
 	"testing"
 	"time"
 
 	"p3/internal/blocks"
+	"p3/internal/history"
 	"p3/internal/kvstore"
 	"p3/internal/lru"
 	"p3/internal/transport"
@@ -223,4 +225,39 @@ func TestStorePartitioned(t *testing.T) {
 		t.Fatalf("should recompute all: %+v", res)
 	}
 	checkBlocks(t, keys, res.Blocks)
+}
+
+// random prompts through a crash, then drops and delays, then check K1 K2 K3 K5 on the history
+func TestHistoryUnderFaults(t *testing.T) {
+	rec := &history.Recorder{}
+	nodes, s := setupStore(t)
+	f := transport.New(21)
+	s.Dial = f.Dial
+	s.History = rec
+
+	rng := rand.New(rand.NewSource(21))
+	users := []string{"alice ", "bobby ", "carol ", "dave "}
+	run := func(n int) {
+		for i := 0; i < n; i++ {
+			b := newBackend(s)
+			b.History = rec
+			b.Prefill(makePrompt(users[rng.Intn(len(users))]))
+		}
+	}
+
+	run(20)
+	nodes[0].Stop()
+	rec.Add(history.Event{Op: "crash", Node: nodes[0].Addr})
+	run(20)
+
+	f.SetDrop(0.2)
+	f.SetDelay(time.Millisecond, 2*time.Millisecond)
+	rec.Add(history.Event{Op: "fault"})
+	run(20)
+
+	evs := rec.Events()
+	if bad := history.CheckAll(evs); len(bad) > 0 {
+		t.Fatalf("%d violations, first %s", len(bad), bad[0])
+	}
+	t.Logf("checked %d events, no violations", len(evs))
 }
