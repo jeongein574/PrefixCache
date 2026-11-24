@@ -14,6 +14,7 @@ POLICY="${POLICY:-random}"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"
 RECOMPUTE_COST="${RECOMPUTE_COST:-20ms}"
 MEMORY_MB="${MEMORY_MB:-64}"
+MEMORY_KB="${MEMORY_KB:-0}"
 LOAD_MARGIN="${LOAD_MARGIN:-2}"
 STORE="${STORE:-0}"
 
@@ -53,9 +54,9 @@ for i in $(seq 1 "$N"); do
   port=$((9000 + i))
   id="b${i}"
   if [[ -n "$STORE_ADDRS" ]]; then
-    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --store "$STORE_ADDRS" &
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --memory-kb "$MEMORY_KB" --store "$STORE_ADDRS" &
   else
-    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" &
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --memory-kb "$MEMORY_KB" &
   fi
   if [[ -n "$BACKENDS" ]]; then
     BACKENDS+=","
