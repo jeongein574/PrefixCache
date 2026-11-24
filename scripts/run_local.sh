@@ -14,6 +14,7 @@ POLICY="${POLICY:-random}"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"
 RECOMPUTE_COST="${RECOMPUTE_COST:-20ms}"
 MEMORY_MB="${MEMORY_MB:-64}"
+MEMORY_KB="${MEMORY_KB:-0}"
 LOAD_MARGIN="${LOAD_MARGIN:-2}"
 STORE="${STORE:-0}"
 
@@ -32,13 +33,9 @@ mkdir -p "$ROOT/bin"
 
 STORE_ADDRS=""
 if [[ "$STORE" == "1" ]]; then
+  STORE_ADDRS="127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003"
   for i in 1 2 3; do
-    port=$((7000 + i))
-    "$ROOT/bin/storenode" --addr "127.0.0.1:${port}" --limit-mb 512 &
-    if [[ -n "$STORE_ADDRS" ]]; then
-      STORE_ADDRS+=","
-    fi
-    STORE_ADDRS+="127.0.0.1:${port}"
+    "$ROOT/bin/storenode" --addr "127.0.0.1:$((7000 + i))" --limit-mb 512 --seeds "$STORE_ADDRS" &
   done
   # Wait until each store accepts TCP before backends start writing to it.
   for i in 1 2 3; do
@@ -57,9 +54,9 @@ for i in $(seq 1 "$N"); do
   port=$((9000 + i))
   id="b${i}"
   if [[ -n "$STORE_ADDRS" ]]; then
-    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --store "$STORE_ADDRS" &
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --memory-kb "$MEMORY_KB" --store "$STORE_ADDRS" &
   else
-    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" &
+    "$ROOT/bin/backend" --addr ":${port}" --id "$id" --recompute-cost "$RECOMPUTE_COST" --memory-mb "$MEMORY_MB" --memory-kb "$MEMORY_KB" &
   fi
   if [[ -n "$BACKENDS" ]]; then
     BACKENDS+=","

@@ -6,8 +6,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${GATEWAY_PORT:-18080}"
 OUT="${OUT:-$ROOT/bin/compare.txt}"
-CONV="${CONV:-16}"
+CONV="${CONV:-32}"
 TURNS="${TURNS:-4}"
+RATE="${RATE:-10}"
+PROMPTS="${PROMPTS:-8}"
+POLICIES="${POLICIES:-random least-loaded cache-aware}"
+LABEL="${LABEL:-}"
 mkdir -p "$ROOT/bin"
 : >"$OUT"
 
@@ -24,8 +28,8 @@ wait_port() {
 }
 
 for store in 0 1; do
-  for policy in random least-loaded cache-aware; do
-    echo "=== policy=${policy} store=${store} ===" | tee -a "$OUT"
+  for policy in $POLICIES; do
+    echo "=== ${LABEL:+$LABEL }policy=${policy} store=${store} ===" | tee -a "$OUT"
     log="$ROOT/bin/run-${policy}-${store}.log"
     STORE="$store" POLICY="$policy" GATEWAY_PORT="$PORT" N=4 \
       "$ROOT/scripts/run_local.sh" >"$log" 2>&1 &
@@ -37,10 +41,10 @@ for store in 0 1; do
       exit 1
     fi
     "$ROOT/bin/loadgen" --url "http://127.0.0.1:${PORT}/v1/chat/completions" \
-      --conversations "$CONV" --turns "$TURNS" | tee -a "$OUT"
+      --conversations "$CONV" --turns "$TURNS" --rate "$RATE" --prompts "$PROMPTS" | tee -a "$OUT"
     kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    sleep 0.5
+    sleep 2
   done
 done
 

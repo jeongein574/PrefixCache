@@ -18,6 +18,7 @@ func main() {
 	interval := flag.Duration("token-interval", 150*time.Millisecond, "delay between streamed chunks")
 	recompute := flag.Duration("recompute-cost", 20*time.Millisecond, "sleep per recomputed block before the first token")
 	memoryMB := flag.Int64("memory-mb", 64, "local KV cache limit in MB")
+	memoryKB := flag.Int64("memory-kb", 0, "local KV cache limit in KB, overrides memory-mb if set")
 	storeSpec := flag.String("store", "", "comma-separated store host:port; empty keeps the store off")
 	flag.Parse()
 
@@ -33,7 +34,11 @@ func main() {
 		store = kvstore.NewClient(addrs)
 	}
 
-	srv := backend.NewServer(*id, *interval, *recompute, *memoryMB<<20, store)
+	memBytes := *memoryMB << 20
+	if *memoryKB > 0 {
+		memBytes = *memoryKB << 10
+	}
+	srv := backend.NewServer(*id, *interval, *recompute, memBytes, store)
 	log.Printf("backend %s listening on %s recompute=%s store=%q", *id, *addr, *recompute, *storeSpec)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }

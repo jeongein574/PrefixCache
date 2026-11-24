@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"p3/internal/chat"
@@ -20,16 +22,26 @@ func main() {
 	url := flag.String("url", "http://127.0.0.1:8080/v1/chat/completions", "gateway chat completions URL")
 	conversations := flag.Int("conversations", 4, "conversations that share one system prompt")
 	turns := flag.Int("turns", 2, "user turns per conversation")
+	prompts := flag.Int("prompts", 1, "different system prompts, picked with zipf")
+	rate := flag.Float64("rate", 0, "new conversations per second (poisson), 0 runs them one at a time")
+	seed := flag.Int64("seed", 1, "random seed so runs repeat")
 	flag.Parse()
 
-	system := strings.Repeat("S", 64*8)
+	rng := rand.New(rand.NewSource(*seed))
+	var zipf *rand.Zipf
+	if *prompts > 1 {
+		zipf = rand.NewZipf(rng, 1.1, 1, uint64(*prompts-1))
+	}
 	client := &http.Client{Timeout: 30 * time.Second}
 
+	var mu sync.Mutex 
+	var wg sync.WaitGroup
 	var requests int
 	var sumTTFT time.Duration
 	var sumRecomputed int
-	for c := 0; c < *conversations; c++ {
-		history := []chat.Message{{Role: "system", Content: system}}
+
+	run := func(c, p int) {
+		history := []chat.Message{{Role: "system", Content: systemPrompt(p)}}
 		for turn := 1; turn <= *turns; turn++ {
 			// Each turn keeps the earlier messages, so later requests share a longer prefix.
 			history = append(history, chat.Message{
@@ -40,12 +52,33 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+			mu.Lock()
 			fmt.Println(line.json)
 			requests++
 			sumTTFT += line.ttft
 			sumRecomputed += line.recomputed
+			mu.Unlock()
 		}
 	}
+
+	for c := 0; c < *conversations; c++ {
+		p := 0
+		if zipf != nil {
+			p = int(zipf.Uint64())
+		}
+		if *rate <= 0 {
+			run(c, p)
+			continue
+		}
+		wg.Add(1)
+		go func(c, p int) {
+			defer wg.Done()
+			run(c, p)
+		}(c, p)
+		time.Sleep(time.Duration(rng.ExpFloat64() / *rate * float64(time.Second)))
+	}
+	wg.Wait()
+
 	avg := time.Duration(0)
 	if requests > 0 {
 		avg = sumTTFT / time.Duration(requests)
@@ -60,6 +93,11 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(string(summary))
+}
+
+// different text per prompt id, 8 blocks long
+func systemPrompt(p int) string {
+	return strings.Repeat(fmt.Sprintf("sys%04d|", p), 64)
 }
 
 type result struct {
