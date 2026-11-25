@@ -44,6 +44,24 @@ func TestCacheAwareFallsBackWhenBusy(t *testing.T) {
 	}
 }
 
+// TestLearnDropsOldPrefix checks that a newer incarnation clears the old match, and a later add counts again.
+func TestLearnDropsOldPrefix(t *testing.T) {
+	keys := makeKeys(1)
+	tree := NewTree()
+	tree.Add("b1", keys)
+	if tree.Match("b1", keys) != 1 {
+		t.Fatal("prefix missing before learn")
+	}
+	tree.Learn("b1", 2)
+	if tree.Match("b1", keys) != 0 {
+		t.Fatal("old incarnation still matched")
+	}
+	tree.Add("b1", keys)
+	if tree.Match("b1", keys) != 1 {
+		t.Fatal("new incarnation did not match")
+	}
+}
+
 // TestRoundRobinCycles checks that calls walk the live list and then start over.
 func TestRoundRobinCycles(t *testing.T) {
 	policy := &RoundRobinPolicy{}
