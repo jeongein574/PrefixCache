@@ -21,6 +21,7 @@ func main() {
 	memoryMB := flag.Int64("memory-mb", 64, "local KV cache limit in MB")
 	memoryKB := flag.Int64("memory-kb", 0, "local KV cache limit in KB, overrides memory-mb if set")
 	storeSpec := flag.String("store", "", "comma-separated store host:port; empty keeps the store off")
+	gatewayURL := flag.String("gateway", "", "gateway base URL for eviction notices; empty skips them")
 	swimAddr := flag.String("swim", "", "udp address for membership; empty keeps swim off")
 	swimSeed := flag.String("swim-seed", "", "comma-separated gateway swim addresses")
 	flag.Parse()
@@ -42,6 +43,7 @@ func main() {
 		memBytes = *memoryKB << 10
 	}
 	srv := backend.NewServer(*id, *interval, *recompute, memBytes, store)
+	srv.Gateway = *gatewayURL
 	if *swimAddr != "" {
 		cfg := membership.DefaultConfig()
 		cfg.Role = "backend"
