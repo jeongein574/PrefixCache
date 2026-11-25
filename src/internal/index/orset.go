@@ -16,9 +16,11 @@ type dot struct {
 }
 
 // Index is an observed-remove set. The clock records which dots each replica has seen.
+// floor is the newest incarnation learned for each backend. Older entries are not kept.
 type Index struct {
 	id      string
 	clock   map[string]uint64
+	floor   map[string]uint64
 	entries map[Entry]map[dot]struct{}
 }
 
@@ -27,12 +29,39 @@ func New(id string) *Index {
 	return &Index{
 		id:      id,
 		clock:   map[string]uint64{},
+		floor:   map[string]uint64{},
 		entries: map[Entry]map[dot]struct{}{},
 	}
 }
 
-// Add records that this replica now sees the entry. Each call gets its own dot.
+// Learn records a newer incarnation and drops that backend's older entries.
+// The clock is left alone, so the dropped dots stay seen.
+func (s *Index) Learn(backend string, incarnation uint64) {
+	if incarnation <= s.floor[backend] {
+		return
+	}
+	s.floor[backend] = incarnation
+	for e := range s.entries {
+		if e.Backend == backend && e.Incarnation < incarnation {
+			delete(s.entries, e)
+		}
+	}
+}
+
+// Floor is the newest incarnation learned for backend. An unknown backend is 0.
+func (s *Index) Floor(backend string) uint64 {
+	return s.floor[backend]
+}
+
+// Add records that this replica now sees the entry. Each stored call gets its own dot.
+// An incarnation older than the one already learned is ignored and does not move the clock.
 func (s *Index) Add(e Entry) {
+	if e.Incarnation < s.floor[e.Backend] {
+		return
+	}
+	if e.Incarnation > s.floor[e.Backend] {
+		s.Learn(e.Backend, e.Incarnation)
+	}
 	s.clock[s.id]++
 	d := dot{replica: s.id, counter: s.clock[s.id]}
 	if s.entries[e] == nil {
@@ -58,6 +87,14 @@ func (s *Index) Merge(other *Index) *Index {
 			out.clock[replica] = n
 		}
 	}
+	for backend, n := range s.floor {
+		out.floor[backend] = n
+	}
+	for backend, n := range other.floor {
+		if n > out.floor[backend] {
+			out.floor[backend] = n
+		}
+	}
 
 	seen := map[Entry]struct{}{}
 	for e := range s.entries {
@@ -79,9 +116,10 @@ func (s *Index) Merge(other *Index) *Index {
 				delete(dots, d)
 			}
 		}
-		if len(dots) > 0 {
-			out.entries[e] = dots
+		if len(dots) == 0 || e.Incarnation < out.floor[e.Backend] {
+			continue
 		}
+		out.entries[e] = dots
 	}
 	return out
 }

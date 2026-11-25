@@ -69,3 +69,23 @@ func TestConcurrentAddSurvivesRemove(t *testing.T) {
 	same(t, a.Merge(b).Entries(), want)
 	same(t, b.Merge(a).Entries(), want)
 }
+
+// TestOldIncarnationDoesNotReturn checks that a higher incarnation drops an add the other replica has not sent yet.
+func TestOldIncarnationDoesNotReturn(t *testing.T) {
+	old := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	a := New("a")
+	b := New("b")
+	b.Add(old)
+	a.Learn("b1", 2)
+
+	same(t, a.Merge(b).Entries(), map[Entry]int{})
+	same(t, b.Merge(a).Entries(), map[Entry]int{})
+}
+
+// TestAddBelowFloorIsIgnored checks that an add for an older incarnation does not create an entry.
+func TestAddBelowFloorIsIgnored(t *testing.T) {
+	a := New("a")
+	a.Learn("b1", 2)
+	a.Add(Entry{Backend: "b1", Incarnation: 1, Key: key(1)})
+	same(t, a.Entries(), map[Entry]int{})
+}

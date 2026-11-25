@@ -14,27 +14,37 @@ type Tree struct {
 	idx *index.Index
 }
 
-// NewTree returns an empty index. Incarnation stays 0 until membership supplies one.
+// NewTree returns an empty index. A backend's incarnation stays 0 until Learn raises it.
 func NewTree() *Tree {
 	return &Tree{idx: index.New("local")}
 }
 
-// Add records that id now holds each key. A repeated add is another dot, not a second copy.
+// Learn drops id's entries from older incarnations.
+func (t *Tree) Learn(id BackendID, incarnation uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.idx.Learn(string(id), incarnation)
+}
+
+// Add records that id now holds each key at its current incarnation.
+// A repeated add is another dot, not a second copy.
 func (t *Tree) Add(id BackendID, keys []blocks.Key) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	inc := t.idx.Floor(string(id))
 	for _, key := range keys {
-		t.idx.Add(index.Entry{Backend: string(id), Incarnation: 0, Key: key})
+		t.idx.Add(index.Entry{Backend: string(id), Incarnation: inc, Key: key})
 	}
 }
 
-// Match counts how many leading keys id is known to hold.
+// Match counts how many leading keys id is known to hold at its current incarnation.
 func (t *Tree) Match(id BackendID, keys []blocks.Key) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	inc := t.idx.Floor(string(id))
 	count := 0
 	for _, key := range keys {
-		if !t.idx.Contains(index.Entry{Backend: string(id), Incarnation: 0, Key: key}) {
+		if !t.idx.Contains(index.Entry{Backend: string(id), Incarnation: inc, Key: key}) {
 			break
 		}
 		count++
