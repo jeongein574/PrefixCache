@@ -70,6 +70,72 @@ func TestConcurrentAddSurvivesRemove(t *testing.T) {
 	same(t, b.Merge(a).Entries(), want)
 }
 
+// TestDeltaToEmptyPeer checks that a peer with no clock receives every live dot.
+func TestDeltaToEmptyPeer(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	a.Add(e2)
+
+	same(t, a.Delta(New("b")).Entries(), map[Entry]int{e1: 1, e2: 1})
+}
+
+// TestDeltaSkipsSeenDots checks that a peer who already merged the first add only receives the next one.
+func TestDeltaSkipsSeenDots(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	peer := a.Merge(New("b"))
+	a.Add(e2)
+
+	same(t, a.Delta(peer).Entries(), map[Entry]int{e2: 1})
+}
+
+// TestDeltaOmitsRemoved checks that a removed dot is not offered to a peer who has not seen it.
+func TestDeltaOmitsRemoved(t *testing.T) {
+	e := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	a := New("a")
+	a.Add(e)
+	a.Remove(e)
+
+	same(t, a.Delta(New("b")).Entries(), map[Entry]int{})
+}
+
+// TestEmptyReplicaCatchesUp checks that one exchange fills an empty replica and leaves the sender intact.
+func TestEmptyReplicaCatchesUp(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	a.Add(e2)
+	b := New("b")
+
+	gotA, gotB := Exchange(a, b)
+	want := map[Entry]int{e1: 1, e2: 1}
+	same(t, gotA.Entries(), want)
+	same(t, gotB.Entries(), want)
+	same(t, a.Entries(), want)
+	same(t, b.Entries(), map[Entry]int{})
+}
+
+// TestExchangeKeepsSeenDots checks that a second round only adds the new dot and does not drop the one both sides store.
+func TestExchangeKeepsSeenDots(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	b := a.Merge(New("b"))
+	b.id = "b"
+	a.Add(e2)
+
+	gotA, gotB := Exchange(a, b)
+	want := map[Entry]int{e1: 1, e2: 1}
+	same(t, gotA.Entries(), want)
+	same(t, gotB.Entries(), want)
+}
+
 // TestOldIncarnationDoesNotReturn checks that a higher incarnation drops an add the other replica has not sent yet.
 func TestOldIncarnationDoesNotReturn(t *testing.T) {
 	old := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
