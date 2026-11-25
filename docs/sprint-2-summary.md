@@ -6,7 +6,7 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 |---|---|
 | **Partner 1** | Ein Jeong, einj |
 | **Partner 2** | Eugene Hwang, eugenehw |
-| **Commit summarized** | [Commit hash of the state this summary describes] |
+| **Commit summarized** | 247a7c4 |
 
 ## 1. Sprint goals and status
 
@@ -15,14 +15,14 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 | **Goal** | **Status** |
 |---|---|
 | SWIM membership with suspicion and incarnations, shared by all components | Done |
-| Replicated index: observed-remove set with version vectors | (((((Eugene))))) |
-| Gossip anti-entropy, gateway catch-up, incarnation fencing | (((((Eugene))))) |
+| Replicated index: observed-remove set with version vectors | Done |
+| Gossip anti-entropy, gateway catch-up, incarnation fencing | Partial. Deltas, Exchange, and incarnation fencing are in. Gateways do not exchange at runtime. |
 | Store rebalancing on join and leave | Done |
 | Checksum verification | Done (Sprint 1) |
 | History checker | Partial (K1, K2, K3, K5 done, S checks need the index) |
 | Tests for gateway crashes, partitions, and concurrent add/evict | Not done |
-| Tests for store and backend crashes and partitions | Done for store, (((((Eugene backend))))) |
-| Mock LLM backend: eviction events (from Sprint 1) | (((((Eugene))))) |
+| Tests for store and backend crashes and partitions | Done. Store tests were already in. Backend death and gateway-backend partition are in. |
+| Mock LLM backend: eviction events (from Sprint 1) | Done. An eviction drops that key from the gateway index. |
 | Fault-injecting transport: duplicate and reorder (from Sprint 1) | Done |
 | Load generator: Poisson arrivals and Zipf (from Sprint 1) | Done |
 
@@ -30,7 +30,7 @@ Use this template for both sprint summaries. For each sprint, commit a single su
 
 Following the Sprint 1 feedback, the history checker only covers safety properties, and timing properties (K6, S5, S6) are measured in tests and benchmarks instead. The S checks and the gateway tests depend on the replicated index, so they are moved to the final sprint.
 
-(((((Eugene index status)))))
+The index, live-backend routing, and eviction notices are on main. A restarted gateway still does not catch up from its peer. That, and the S checks in the history checker, are left for the final sprint.
 
 ## 2. Core component (Goal 1)
 
@@ -44,9 +44,7 @@ In terms of design decisions, SWIM runs over UDP and each message contains the f
 
 One change from the proposal is how we read K3. We only count a miss as a violation if a replica returns not found, since a timeout under load is still an allowed miss under K4.
 
-(((((Eugene: index design and changes, including full state gossip instead of deltas)))))
-
-Our remaining parts of core component include having gateways and backends join SWIM and finishing the replicated index, which will be completed for the final submission.
+The prefix index is an observed-remove set of (backend, incarnation, block key). A remove drops the dots and keeps the version vector, so there is no per-entry tombstone. A higher incarnation drops that backend's older entries, and a merge does not bring them back. An exchange sends dots the peer has not seen, not the full state. Dots a newer counter would cover are included, so the merge does not treat them as removals. Gateways and backends now join SWIM, and the gateway routes only to live backends. Wiring two gateways to run this exchange is the remaining index work.
 
 ## 3. Correctness testing (Goal 2)
 
@@ -56,11 +54,11 @@ Our tests follow the failure model from the proposal:
 
 | Failure | Spec | Test |
 |---|---|---|
-| Messages dropped, delayed, duplicated, reordered | S2, S3, S5, K1 | drop 30% of store messages, no bad data. gossip (((((Eugene))))) |
-| Partition between gateways | S1, S2, S5 | (((((Eugene))))) |
-| Backend crashes | S1, S6 | swim marks it dead on all nodes in ~0.4s. gateway (((((Eugene))))) |
-| Backend restarts with an empty cache | S3, S4 | swim gives it a new incarnation. fencing (((((Eugene))))) |
-| Gateway crashes and restarts | S5 | (((((Eugene))))) |
+| Messages dropped, delayed, duplicated, reordered | S2, S3, S5, K1 | drop 30% of store messages, no bad data. Index exchange is tested without packet loss (TestDeltaToEmptyPeer, TestEmptyReplicaCatchesUp). |
+| Partition between gateways | S1, S2, S5 | Not done. TestPartitionHealReturnsBackend cuts one backend off the gateway, then heals it. |
+| Backend crashes | S1, S6 | SWIM marks it dead in ~0.4s. TestDeadBackendIsNotRouted serves the request from the other backend. |
+| Backend restarts with an empty cache | S3, S4 | SWIM assigns a new incarnation. TestOldIncarnationDoesNotReturn and TestLearnDropsOldPrefix drop the old prefix. |
+| Gateway crashes and restarts | S5 | Not done. Exchange matches two index values. Gateways do not run it. |
 | Backend fails before first token | S1 | gateway retries the next backend |
 | Concurrent add and evict | S2, S3 | final sprint |
 | One store node crashes | K3, K4, K5 | kill 1 node, get all blocks from backups, blocks get copied again |
@@ -92,6 +90,8 @@ These numbers are from one run of `./scripts/sweep.sh` (32 conversations, 4 turn
 
 *What is its status? Which features of your component will it show, and how will it show fault tolerance during your presentation? It is fine if this has not started at Sprint 1.*
 
+Not started. The presentation will show one gateway avoiding a dead backend and dropping a prefix after an eviction.
+
 ## 6. Who did what
 
 *Summarize each partner's main contributions this sprint.*
@@ -99,7 +99,7 @@ These numbers are from one run of `./scripts/sweep.sh` (32 conversations, 4 turn
 | **Partner** | **Main contributions this sprint** |
 |---|---|
 | Ein | SWIM membership, store rebalancing, dup/reorder faults, history checker and fault test, load generator updates, cache size benchmark |
-| Eugene | (((((Eugene))))) |
+| Eugene | Observed-remove prefix index, cache routing from it, incarnation fencing, index deltas and empty-replica catch-up, SWIM routing to live backends, backend death and partition tests, eviction notices |
 
 ## 7. Goals for the next sprint
 
@@ -107,9 +107,8 @@ These numbers are from one run of `./scripts/sweep.sh` (32 conversations, 4 turn
 
 | **Goal** | **Owner** |
 |---|---|
-| Finish the replicated index (gossip, catch-up, fencing) | Eugene |
-| Gateways and backends join SWIM and stop using dead backends | Eugene |
-| Tests for S2, S3, S4 and concurrent add/evict | Ein |
+| Run the index exchange between gateway processes, including catch-up after a gateway restart | Eugene |
+| Concurrent add/evict test | Ein |
 | Add S safety checks to the history checker | Eugene |
 | Random fault runs that mix all faults | Both |
 | Store benchmarks (latency vs block size, throughput vs number of nodes) | Ein |
@@ -122,3 +121,5 @@ If we run out of time we will cut the long churn run (S7), the index accuracy an
 ## 8. Risks and questions for course staff
 
 *What could stop you from meeting your goals? Is there anything you would like our feedback on?*
+
+Gateway processes do not run the index exchange yet, so a gateway restart does not catch up. We will wire that before adding the S checks.
