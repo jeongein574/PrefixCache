@@ -20,6 +20,7 @@ func main() {
 	memoryMB := flag.Int64("memory-mb", 64, "local KV cache limit in MB")
 	memoryKB := flag.Int64("memory-kb", 0, "local KV cache limit in KB, overrides memory-mb if set")
 	storeSpec := flag.String("store", "", "comma-separated store host:port; empty keeps the store off")
+	gatewayURL := flag.String("gateway", "", "gateway base URL for eviction notices; empty skips them")
 	flag.Parse()
 
 	if *id == "" {
@@ -39,6 +40,7 @@ func main() {
 		memBytes = *memoryKB << 10
 	}
 	srv := backend.NewServer(*id, *interval, *recompute, memBytes, store)
+	srv.Gateway = *gatewayURL
 	log.Printf("backend %s listening on %s recompute=%s store=%q", *id, *addr, *recompute, *storeSpec)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }

@@ -37,6 +37,14 @@ func (t *Tree) Add(id BackendID, keys []blocks.Key) {
 	}
 }
 
+// Remove forgets that id holds key. A later match stops at the first missing key.
+func (t *Tree) Remove(id BackendID, key blocks.Key) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	inc := t.idx.Floor(string(id))
+	t.idx.Remove(index.Entry{Backend: string(id), Incarnation: inc, Key: key})
+}
+
 // Match counts how many leading keys id is known to hold at its current incarnation.
 func (t *Tree) Match(id BackendID, keys []blocks.Key) int {
 	t.mu.Lock()

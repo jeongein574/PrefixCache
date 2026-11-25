@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +56,11 @@ func (g *Gateway) Dispatched(id BackendID, keys []blocks.Key) {
 	g.tree.Add(id, keys)
 }
 
+// Evicted drops one block from id after the backend throws it out of its local cache.
+func (g *Gateway) Evicted(id BackendID, key blocks.Key) {
+	g.tree.Remove(id, key)
+}
+
 // ParseBackends parses "b1=127.0.0.1:9001,b2=127.0.0.1:9002".
 // A missing scheme is treated as http.
 func ParseBackends(spec string) ([]Backend, error) {
@@ -103,9 +110,39 @@ func (g *Gateway) addr(id BackendID) (string, bool) {
 	return "", false
 }
 
+// serveEvict accepts {"backend","key"} and drops that block from the prefix index.
+// key is the hex encoding of the 32-byte block key.
+func (g *Gateway) serveEvict(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var notice struct {
+		Backend string `json:"backend"`
+		Key     string `json:"key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&notice); err != nil {
+		http.Error(w, "invalid evict notice", http.StatusBadRequest)
+		return
+	}
+	raw, err := hex.DecodeString(notice.Key)
+	if err != nil || notice.Backend == "" || len(raw) != len(blocks.Key{}) {
+		http.Error(w, "invalid evict notice", http.StatusBadRequest)
+		return
+	}
+	var key blocks.Key
+	copy(key[:], raw)
+	g.Evicted(BackendID(notice.Backend), key)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ServeHTTP accepts POST /v1/chat/completions and streams the chosen backend's body back.
 // A backend that dies before the first body byte is skipped, and the same policy picks the next one.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/internal/evict" {
+		g.serveEvict(w, r)
+		return
+	}
 	if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return

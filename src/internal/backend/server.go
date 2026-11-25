@@ -2,6 +2,8 @@
 package backend
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,13 +27,14 @@ type Server struct {
 	ID            string
 	TokenInterval time.Duration
 	Cache         *Backend
+	Gateway       string // base URL for eviction notices; empty skips them
 
 	mu sync.Mutex
 }
 
 // NewServer builds a backend with a local LRU. store may be nil.
 func NewServer(id string, tokenInterval, recompute time.Duration, memoryBytes int64, store Store) *Server {
-	return &Server{
+	s := &Server{
 		ID:            id,
 		TokenInterval: tokenInterval,
 		Cache: &Backend{
@@ -41,6 +44,32 @@ func NewServer(id string, tokenInterval, recompute time.Duration, memoryBytes in
 			RecomputeCost: recompute,
 		},
 	}
+	s.Cache.Memory.OnEvict = s.reportEvict
+	return s
+}
+
+// reportEvict tells the gateway that key left this backend's cache.
+// It runs while the cache lock is held, so it must not touch the cache again.
+func (s *Server) reportEvict(key blocks.Key) {
+	if s.Gateway == "" {
+		return
+	}
+	body, err := json.Marshal(struct {
+		Backend string `json:"backend"`
+		Key     string `json:"key"`
+	}{
+		Backend: s.ID,
+		Key:     hex.EncodeToString(key[:]),
+	})
+	if err != nil {
+		return
+	}
+	resp, err := http.Post(strings.TrimRight(s.Gateway, "/")+"/internal/evict", "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf("backend %s evict notify: %v", s.ID, err)
+		return
+	}
+	resp.Body.Close()
 }
 
 // Handler is the HTTP surface the gateway proxies to. Health is for startup checks; chat completions is the request the client sent.
