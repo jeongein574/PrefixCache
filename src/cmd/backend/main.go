@@ -9,6 +9,7 @@ import (
 
 	"p3/internal/backend"
 	"p3/internal/kvstore"
+	"p3/internal/membership"
 )
 
 // main starts one mock inference server. An empty -store flag leaves the shared KV store off.
@@ -20,6 +21,8 @@ func main() {
 	memoryMB := flag.Int64("memory-mb", 64, "local KV cache limit in MB")
 	memoryKB := flag.Int64("memory-kb", 0, "local KV cache limit in KB, overrides memory-mb if set")
 	storeSpec := flag.String("store", "", "comma-separated store host:port; empty keeps the store off")
+	swimAddr := flag.String("swim", "", "udp address for membership; empty keeps swim off")
+	swimSeed := flag.String("swim-seed", "", "comma-separated gateway swim addresses")
 	flag.Parse()
 
 	if *id == "" {
@@ -39,6 +42,13 @@ func main() {
 		memBytes = *memoryKB << 10
 	}
 	srv := backend.NewServer(*id, *interval, *recompute, memBytes, store)
+	if *swimAddr != "" {
+		cfg := membership.DefaultConfig()
+		cfg.Role = "backend"
+		if _, err := membership.Start(*swimAddr, splitList(*swimSeed), cfg); err != nil {
+			log.Fatal(err)
+		}
+	}
 	log.Printf("backend %s listening on %s recompute=%s store=%q", *id, *addr, *recompute, *storeSpec)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }

@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 
 	"p3/internal/blocks"
 	"p3/internal/chat"
+	"p3/internal/membership"
 )
 
 // Backend is one configured inference server.
@@ -25,6 +27,10 @@ type Gateway struct {
 	tree     *Tree
 	load     *Loads
 	client   *http.Client
+
+	mu     sync.Mutex
+	member *membership.Node
+	seen   map[BackendID]uint64
 }
 
 // New builds a gateway that reuses one HTTP client for every backend call.
@@ -41,6 +47,7 @@ func New(policy Policy, backends []Backend, tree *Tree, load *Loads) *Gateway {
 		backends: backends,
 		tree:     tree,
 		load:     load,
+		seen:     map[BackendID]uint64{},
 		client: &http.Client{
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 32,
@@ -84,13 +91,81 @@ func ParseBackends(spec string) ([]Backend, error) {
 	return out, nil
 }
 
-// live lists every configured backend. Failure detection is not wired yet, so all of them count as up.
+// Join starts SWIM as a gateway. seeds are backend host:port values.
+// An empty membership leaves every configured backend in the candidate list.
+func (g *Gateway) Join(addr string, seeds []string, cfg membership.Config) error {
+	cfg.Role = "gateway"
+	cfg.OnChange = g.onMember
+	node, err := membership.Start(addr, seeds, cfg)
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	g.member = node
+	g.mu.Unlock()
+	return nil
+}
+
+// live lists configured backends. With SWIM, only addresses LiveWith reports as backend are included.
+// Suspect still counts. Dead does not.
 func (g *Gateway) live() []BackendID {
-	ids := make([]BackendID, len(g.backends))
-	for i, b := range g.backends {
-		ids[i] = b.ID
+	g.mu.Lock()
+	member := g.member
+	g.mu.Unlock()
+	if member == nil {
+		ids := make([]BackendID, len(g.backends))
+		for i, b := range g.backends {
+			ids[i] = b.ID
+		}
+		return ids
+	}
+	up := map[string]struct{}{}
+	for _, addr := range member.LiveWith("backend") {
+		up[addr] = struct{}{}
+	}
+	var ids []BackendID
+	for _, b := range g.backends {
+		if _, ok := up[hostport(b.Addr)]; ok {
+			ids = append(ids, b.ID)
+		}
 	}
 	return ids
+}
+
+// onMember drops cache entries only when a backend's incarnation moves forward.
+// Death at the same incarnation only removes it from live until it returns.
+func (g *Gateway) onMember(m membership.Member) {
+	if m.Role != "backend" {
+		return
+	}
+	id, ok := g.idFor(m.Addr)
+	if !ok {
+		return
+	}
+	g.mu.Lock()
+	prev := g.seen[id]
+	if m.Incarnation <= prev {
+		g.mu.Unlock()
+		return
+	}
+	g.seen[id] = m.Incarnation
+	g.mu.Unlock()
+	g.tree.Learn(id, m.Incarnation)
+}
+
+func (g *Gateway) idFor(swimAddr string) (BackendID, bool) {
+	for _, b := range g.backends {
+		if hostport(b.Addr) == swimAddr {
+			return b.ID, true
+		}
+	}
+	return "", false
+}
+
+func hostport(addr string) string {
+	addr = strings.TrimPrefix(addr, "https://")
+	addr = strings.TrimPrefix(addr, "http://")
+	return strings.TrimRight(addr, "/")
 }
 
 // addr looks up the base URL for the backend the policy just chose.
