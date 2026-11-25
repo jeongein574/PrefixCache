@@ -124,6 +124,55 @@ func (s *Index) Merge(other *Index) *Index {
 	return out
 }
 
+// Delta returns the dots in s that peer's clock does not cover.
+// A removed dot is absent. Dots the peer already saw are left out, even if s has since removed them.
+func (s *Index) Delta(peer *Index) *Index {
+	out := New(s.id)
+	for e, dots := range s.entries {
+		for d := range dots {
+			if peer.clock[d.replica] >= d.counter {
+				continue
+			}
+			if out.entries[e] == nil {
+				out.entries[e] = map[dot]struct{}{}
+			}
+			out.entries[e][d] = struct{}{}
+			if d.counter > out.clock[d.replica] {
+				out.clock[d.replica] = d.counter
+			}
+		}
+	}
+	return out
+}
+
+// Exchange gives each replica the other's unseen dots.
+// An empty replica matches the other's live entries after this one round.
+func Exchange(a, b *Index) (*Index, *Index) {
+	return a.Merge(b.offer(a)), b.Merge(a.offer(b))
+}
+
+// offer is the delta plus live dots a newer counter would otherwise cover.
+// Merge treats a covered missing dot as a removal, so an older dot both sides still store has to travel with the newer one.
+func (s *Index) offer(peer *Index) *Index {
+	out := s.Delta(peer)
+	covered := map[string]uint64{}
+	for replica, n := range out.clock {
+		covered[replica] = n
+	}
+	for e, dots := range s.entries {
+		for d := range dots {
+			if covered[d.replica] < d.counter {
+				continue
+			}
+			if out.entries[e] == nil {
+				out.entries[e] = map[dot]struct{}{}
+			}
+			out.entries[e][d] = struct{}{}
+		}
+	}
+	return out
+}
+
 // Contains reports whether e still has at least one add in effect.
 func (s *Index) Contains(e Entry) bool {
 	return len(s.entries[e]) > 0

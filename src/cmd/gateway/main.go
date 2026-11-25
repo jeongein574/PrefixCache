@@ -4,8 +4,10 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"strings"
 
 	"p3/internal/gateway"
+	"p3/internal/membership"
 )
 
 // main starts the reverse proxy: parse the backend list, pick a routing policy, and serve chat completions.
@@ -14,6 +16,7 @@ func main() {
 	backends := flag.String("backends", "", "comma-separated id=host:port list")
 	policyName := flag.String("policy", "random", "routing policy: random, round-robin, least-loaded, or cache-aware")
 	margin := flag.Int("load-margin", 2, "cache-aware falls back to least-loaded when the best backend is busier by at least this many requests")
+	swimAddr := flag.String("swim", "", "udp address for membership; empty keeps swim off")
 	flag.Parse()
 
 	parsed, err := gateway.ParseBackends(*backends)
@@ -38,6 +41,22 @@ func main() {
 	}
 
 	gw := gateway.New(policy, parsed, tree, loads)
+	if *swimAddr != "" {
+		var seeds []string
+		for _, b := range parsed {
+			seeds = append(seeds, hostport(b.Addr))
+		}
+		if err := gw.Join(*swimAddr, seeds, membership.DefaultConfig()); err != nil {
+			log.Fatal(err)
+		}
+	}
 	log.Printf("gateway listening on %s policy=%s backends=%s", *addr, *policyName, *backends)
 	log.Fatal(http.ListenAndServe(*addr, gw))
+}
+
+func hostport(addr string) string {
+	if i := strings.Index(addr, "://"); i >= 0 {
+		addr = addr[i+3:]
+	}
+	return strings.TrimRight(addr, "/")
 }
