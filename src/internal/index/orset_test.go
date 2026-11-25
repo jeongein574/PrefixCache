@@ -102,3 +102,36 @@ func TestDeltaOmitsRemoved(t *testing.T) {
 
 	same(t, a.Delta(New("b")).Entries(), map[Entry]int{})
 }
+
+// TestEmptyReplicaCatchesUp checks that one exchange fills an empty replica and leaves the sender intact.
+func TestEmptyReplicaCatchesUp(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	a.Add(e2)
+	b := New("b")
+
+	gotA, gotB := Exchange(a, b)
+	want := map[Entry]int{e1: 1, e2: 1}
+	same(t, gotA.Entries(), want)
+	same(t, gotB.Entries(), want)
+	same(t, a.Entries(), want)
+	same(t, b.Entries(), map[Entry]int{})
+}
+
+// TestExchangeKeepsSeenDots checks that a second round only adds the new dot and does not drop the one both sides store.
+func TestExchangeKeepsSeenDots(t *testing.T) {
+	e1 := Entry{Backend: "b1", Incarnation: 1, Key: key(1)}
+	e2 := Entry{Backend: "b1", Incarnation: 1, Key: key(2)}
+	a := New("a")
+	a.Add(e1)
+	b := a.Merge(New("b"))
+	b.id = "b"
+	a.Add(e2)
+
+	gotA, gotB := Exchange(a, b)
+	want := map[Entry]int{e1: 1, e2: 1}
+	same(t, gotA.Entries(), want)
+	same(t, gotB.Entries(), want)
+}
