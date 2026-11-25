@@ -4,66 +4,50 @@ import (
 	"sync"
 
 	"p3/internal/blocks"
+	"p3/internal/index"
 )
 
-type node struct {
-	children map[blocks.Key]*node
-	backends map[BackendID]struct{}
-}
-
-// Tree records which backend has which block-key prefix. It is advisory.
+// Tree records which backend has which block keys. It is advisory.
+// A request is always the key sequence from the start of the prompt, so a hit is membership along that sequence.
 type Tree struct {
-	mu   sync.Mutex
-	root *node
+	mu  sync.Mutex
+	idx *index.Index
 }
 
-// NewTree returns an empty radix tree.
+// NewTree returns an empty index. A backend's incarnation stays 0 until Learn raises it.
 func NewTree() *Tree {
-	return &Tree{root: newNode()}
+	return &Tree{idx: index.New("local")}
 }
 
-// newNode is an empty radix node. Children are the next block key; backends are who cached this prefix.
-func newNode() *node {
-	return &node{
-		children: map[blocks.Key]*node{},
-		backends: map[BackendID]struct{}{},
-	}
+// Learn drops id's entries from older incarnations.
+func (t *Tree) Learn(id BackendID, incarnation uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.idx.Learn(string(id), incarnation)
 }
 
-// Add records that id now holds this key sequence. Every proper prefix is recorded too.
+// Add records that id now holds each key at its current incarnation.
+// A repeated add is another dot, not a second copy.
 func (t *Tree) Add(id BackendID, keys []blocks.Key) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	n := t.root
+	inc := t.idx.Floor(string(id))
 	for _, key := range keys {
-		child, ok := n.children[key]
-		if !ok {
-			child = newNode()
-			n.children[key] = child
-		}
-		// Mark id on every node along the path, so a shorter request still matches this prefix.
-		child.backends[id] = struct{}{}
-		n = child
+		t.idx.Add(index.Entry{Backend: string(id), Incarnation: inc, Key: key})
 	}
 }
 
-// Match counts how many leading keys id is known to hold.
+// Match counts how many leading keys id is known to hold at its current incarnation.
 func (t *Tree) Match(id BackendID, keys []blocks.Key) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	n := t.root
+	inc := t.idx.Floor(string(id))
 	count := 0
 	for _, key := range keys {
-		child, ok := n.children[key]
-		if !ok {
-			break
-		}
-		// Stop at the first key this backend is not known to hold. Later keys are a different prefix.
-		if _, has := child.backends[id]; !has {
+		if !t.idx.Contains(index.Entry{Backend: string(id), Incarnation: inc, Key: key}) {
 			break
 		}
 		count++
-		n = child
 	}
 	return count
 }
