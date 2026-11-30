@@ -11,7 +11,7 @@ import (
 
 type Event struct {
 	Time  time.Time
-	Op    string       // put, get, prefix, prefill, crash, fault
+	Op    string       // write, put, get, prefix, prefill, crash, fault
 	Key   blocks.Key   // put, get
 	Keys  []blocks.Key // prefix input, prefill prompt
 	Sum   [32]byte     // checksum of data,  prefill output

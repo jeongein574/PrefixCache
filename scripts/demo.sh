@@ -9,7 +9,7 @@ BIN="$ROOT/bin"
 LOGS="$ROOT/bin/logs"
 mkdir -p "$BIN" "$LOGS"
 
-trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; cat "$LOGS"/*.pid 2>/dev/null | xargs kill 2>/dev/null || true' EXIT
 trap 'exit 130' INT TERM
 
 (cd "$ROOT/src" && for c in gateway backend storenode loadgen; do go build -o "$BIN/$c" ./cmd/$c; done)

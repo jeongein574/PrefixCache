@@ -74,3 +74,16 @@ func TestAllowedMisses(t *testing.T) {
 		t.Fatalf("allowed misses flagged %v", bad)
 	}
 }
+
+// a put whose reply got lost still counts, the node may have stored it
+func TestWriteInDoubt(t *testing.T) {
+	evs := []Event{
+		{Op: "write", Key: key(1), Sum: sum("a")},
+		{Op: "prefix", Keys: []blocks.Key{key(1)}, N: 1},
+		{Op: "get", Key: key(1), Sum: sum("a"), Found: true},
+		{Op: "put", Key: key(1), Sum: sum("a"), N: 0},
+	}
+	if bad := CheckAll(evs); len(bad) > 0 {
+		t.Fatalf("in doubt write flagged %v", bad)
+	}
+}
