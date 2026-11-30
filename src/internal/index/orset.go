@@ -148,7 +148,7 @@ func (s *Index) Delta(peer *Index) *Index {
 // Exchange gives each replica the other's unseen dots.
 // An empty replica matches the other's live entries after this one round.
 func Exchange(a, b *Index) (*Index, *Index) {
-	return a.Merge(b.offer(a)), b.Merge(a.offer(b))
+	return a.Merge(b), b.Merge(a)
 }
 
 // offer is the delta plus live dots a newer counter would otherwise cover.

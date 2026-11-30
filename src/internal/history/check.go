@@ -8,7 +8,7 @@ func CheckIntegrity(evs []Event) []string {
 	var bad []string
 	for _, e := range evs {
 		switch e.Op {
-		case "put":
+		case "write", "put":
 			if put[e.Key] == nil {
 				put[e.Key] = map[[32]byte]bool{}
 			}
@@ -22,12 +22,14 @@ func CheckIntegrity(evs []Event) []string {
 	return bad
 }
 
-// K2 prefix n means the first n keys were each put before it ran
+// K2 prefix n means a put of each of the first n keys started before it ran
 func CheckPrefix(evs []Event) []string {
 	stored := map[[32]byte]bool{}
 	var bad []string
 	for _, e := range evs {
 		switch e.Op {
+		case "write":
+			stored[e.Key] = true
 		case "put":
 			if e.N > 0 {
 				stored[e.Key] = true

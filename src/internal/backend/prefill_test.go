@@ -261,3 +261,87 @@ func TestHistoryUnderFaults(t *testing.T) {
 	}
 	t.Logf("checked %d events, no violations", len(evs))
 }
+
+// 4 backends while random faults hit the store, checks K1 K2 K5
+func TestHistoryRandomFaults(t *testing.T) {
+	rec := &history.Recorder{}
+	nodes, s := setupStore(t)
+	f := transport.New(7)
+	s.Dial = f.Dial
+	s.History = rec
+
+	users := []string{"alice ", "bobby ", "carol ", "dave ", "erin "}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	for w := 0; w < 4; w++ {
+		go func(w int) {
+			rng := rand.New(rand.NewSource(int64(w)))
+			for {
+				select {
+				case <-stop:
+					done <- struct{}{}
+					return
+				default:
+				}
+				b := newBackend(s)
+				b.History = rec
+				b.Prefill(makePrompt(users[rng.Intn(len(users))]))
+			}
+		}(w)
+	}
+
+	rng := rand.New(rand.NewSource(7))
+	alive := append([]*kvstore.Node{}, nodes...)
+	addrs := func() []string {
+		var out []string
+		for _, n := range alive {
+			out = append(out, n.Addr)
+		}
+		return out
+	}
+	for step := 0; step < 30; step++ {
+		rec.Add(history.Event{Op: "fault"})
+		switch rng.Intn(6) {
+		case 0:
+			f.SetDrop([]float64{0, 0.1, 0.3}[rng.Intn(3)])
+		case 1:
+			f.SetDelay(time.Duration(rng.Intn(3))*time.Millisecond, time.Millisecond)
+		case 2:
+			f.SetBandwidth([]int64{0, 1 << 20, 10 << 20}[rng.Intn(3)])
+		case 3:
+			f.Partition(alive[rng.Intn(len(alive))].Addr)
+		case 4:
+			f.HealAll()
+		case 5:
+			// crash one node and add a fresh one, at most 3 alive
+			if len(alive) > 1 && rng.Intn(2) == 0 {
+				i := rng.Intn(len(alive))
+				alive[i].Stop()
+				rec.Add(history.Event{Op: "crash", Node: alive[i].Addr})
+				alive = append(alive[:i], alive[i+1:]...)
+			} else if len(alive) < 3 {
+				n, err := kvstore.StartNode("127.0.0.1:0", 1<<30)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(n.Stop)
+				alive = append(alive, n)
+			}
+			s.SetNodes(addrs())
+			for _, n := range alive {
+				go n.Rebalance(addrs())
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	close(stop)
+	for w := 0; w < 4; w++ {
+		<-done
+	}
+
+	evs := rec.Events()
+	if bad := history.CheckAll(evs); len(bad) > 0 {
+		t.Fatalf("%d violations, first %s", len(bad), bad[0])
+	}
+	t.Logf("checked %d events, no violations", len(evs))
+}

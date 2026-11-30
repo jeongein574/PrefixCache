@@ -76,6 +76,7 @@ func (c *Client) Follow(m *membership.Node, every time.Duration) func() {
 func (c *Client) Put(key blocks.Key, data []byte) error {
 	args := PutArgs{Key: key, Data: data, Checksum: sha256.Sum256(data)}
 	saved := 0
+	c.History.Add(history.Event{Op: "write", Key: key, Sum: args.Checksum})
 
 	for _, computer := range c.Owners(key) {
 		var reply PutReply
