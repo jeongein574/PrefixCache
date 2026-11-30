@@ -34,7 +34,7 @@ func main() {
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	var mu sync.Mutex 
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var requests int
 	var sumTTFT time.Duration
@@ -50,7 +50,10 @@ func main() {
 			})
 			line, err := one(client, *url, c, turn, history)
 			if err != nil {
-				log.Fatal(err)
+				mu.Lock()
+				fmt.Printf("{\"conv\":%d,\"turn\":%d,\"error\":%q,\"t_ms\":%d}\n", c, turn, err.Error(), time.Since(begin).Milliseconds())
+				mu.Unlock()
+				continue
 			}
 			mu.Lock()
 			fmt.Println(line.json)
@@ -100,6 +103,8 @@ func systemPrompt(p int) string {
 	return strings.Repeat(fmt.Sprintf("sys%04d|", p), 64)
 }
 
+var begin = time.Now()
+
 type result struct {
 	json       string
 	ttft       time.Duration
@@ -136,6 +141,7 @@ func one(client *http.Client, url string, conv, turn int, messages []chat.Messag
 	encoded, err := json.Marshal(map[string]any{
 		"conv":       conv,
 		"turn":       turn,
+		"t_ms":       start.Sub(begin).Milliseconds(),
 		"ttft_ms":    ttft.Milliseconds(),
 		"memory":     memory,
 		"store":      store,

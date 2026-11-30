@@ -10,6 +10,7 @@ LOGS="$ROOT/bin/logs"
 mkdir -p "$BIN" "$LOGS"
 
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM
 
 (cd "$ROOT/src" && for c in gateway backend storenode loadgen; do go build -o "$BIN/$c" ./cmd/$c; done)
 
@@ -20,10 +21,15 @@ for i in 1 2 3; do
 done
 sleep 0.5
 
+STORE_ARG="$STORES"
+if [[ -n "${NO_STORE:-}" ]]; then
+  STORE_ARG=""
+fi
+
 BACKENDS=""
 for i in 1 2 3 4; do
   "$BIN/backend" --addr "127.0.0.1:900$i" --id "b$i" --memory-kb "${MEMORY_KB:-1024}" \
-    --store "$STORES" --gateway http://127.0.0.1:8080 \
+    --store "$STORE_ARG" --gateway http://127.0.0.1:8080 \
     --swim "127.0.0.1:900$i" --swim-seed 127.0.0.1:8080 >"$LOGS/b$i.log" 2>&1 &
   echo $! >"$LOGS/b$i.pid"
   BACKENDS+="${BACKENDS:+,}b$i=127.0.0.1:900$i"
