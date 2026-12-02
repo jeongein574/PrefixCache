@@ -9,6 +9,7 @@ LLM servers can skip re-computing a prompt prefix that they have already seen. W
 - Backends which miss a prefix fetch the blocks from a shared store rather than recompute them. Each block is stored on 2 nodes as picked by a consistent hash ring and moves to new owners when store nodes join or leave.
 - The prompts are broken into 64 character blocks with chained keys so a match on block i implies that blocks 1 to i all match.
 - All the processes are in a single SWIM cluster so dead nodes are detected and the old index entries of a restarted backend are simply dropped.
+- Gateways and backends share one SWIM cluster and store nodes have their own cluster so dead nodes are detected and the old index entries for a backend that has restarted are simply dropped.
 - The prefix index is an observed-remove set so the replicas can merge in any order. Gateways gossip it to each other, so a restarted gateway catches up from its peers.
 - Caching only has an effect on speed. A miss just means the backend recomputes and the output is the same.
 
