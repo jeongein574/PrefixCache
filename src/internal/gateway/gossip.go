@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"p3/internal/index"
@@ -70,7 +73,68 @@ func (g *Gateway) pullAll(peers []string) {
 	}
 }
 
+// Partition drops gossip to peer until Heal. A failed pull is skipped and retried next tick.
+func (g *Gateway) Partition(peer string) {
+	g.cuts().set(peerHost(peer), true)
+}
+
+// Heal lets gossip to peer through again. The next pull resyncs the index.
+func (g *Gateway) Heal(peer string) {
+	g.cuts().set(peerHost(peer), false)
+}
+
+func (g *Gateway) cuts() *cutTransport {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c, ok := g.client.Transport.(*cutTransport); ok {
+		return c
+	}
+	base := g.client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	c := &cutTransport{base: base, cut: map[string]bool{}}
+	g.client.Transport = c
+	return c
+}
+
+func peerHost(peer string) string {
+	u, err := url.Parse(peer)
+	if err != nil || u.Host == "" {
+		return peer
+	}
+	return u.Host
+}
+
+// cutTransport fails requests to hosts this gateway is partitioned from.
+type cutTransport struct {
+	base http.RoundTripper
+	mu   sync.Mutex
+	cut  map[string]bool
+}
+
+func (c *cutTransport) set(host string, down bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if down {
+		c.cut[host] = true
+		return
+	}
+	delete(c.cut, host)
+}
+
+func (c *cutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.mu.Lock()
+	down := c.cut[req.URL.Host]
+	c.mu.Unlock()
+	if down {
+		return nil, errors.New("partitioned")
+	}
+	return c.base.RoundTrip(req)
+}
+
 // pull asks peer for the dots this gateway has not seen, then merges them.
+// A dial error leaves the local index unchanged so a later pull can catch up.
 func (g *Gateway) pull(peer string) {
 	body, err := json.Marshal(struct {
 		Clock map[string]uint64 `json:"clock"`
