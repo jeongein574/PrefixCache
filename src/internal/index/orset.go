@@ -145,8 +145,8 @@ func (s *Index) Delta(peer *Index) *Index {
 	return out
 }
 
-// Exchange gives each replica the other's unseen dots.
-// An empty replica matches the other's live entries after this one round.
+// Exchange merges full state both ways.
+// The delta doesn't carry removes, so a remove the peer already saw the add for would never reach it.
 func Exchange(a, b *Index) (*Index, *Index) {
 	return a.Merge(b), b.Merge(a)
 }

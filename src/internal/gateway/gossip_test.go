@@ -103,3 +103,25 @@ func waitMatch(t *testing.T, tree *Tree, id BackendID, keys []blocks.Key, n int)
 	}
 	t.Fatalf("match %d, want %d", tree.Match(id, keys), n)
 }
+
+// an eviction told to one gateway has to reach the other one too (S3)
+func TestEvictSpreadsBetweenGateways(t *testing.T) {
+	keys := makeKeys(2)
+	leftTree, rightTree := NewTree(), NewTree()
+	left := New(RandomPolicy{}, nil, leftTree, nil)
+	right := New(RandomPolicy{}, nil, rightTree, nil)
+	leftSrv := httptest.NewServer(left)
+	rightSrv := httptest.NewServer(right)
+	defer leftSrv.Close()
+	defer rightSrv.Close()
+
+	left.Sync(leftSrv.URL, []string{rightSrv.URL}, 20*time.Millisecond)
+	right.Sync(rightSrv.URL, []string{leftSrv.URL}, 20*time.Millisecond)
+	defer left.StopSync()
+	defer right.StopSync()
+
+	leftTree.Add("b1", keys)
+	waitMatch(t, rightTree, "b1", keys, len(keys))
+	rightTree.Remove("b1", keys[0])
+	waitMatch(t, leftTree, "b1", keys, 0)
+}

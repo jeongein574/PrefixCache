@@ -38,11 +38,7 @@ func (s *Index) Clock() map[string]uint64 {
 
 // OfferView is the offer for a peer that has already seen peerClock.
 func (s *Index) OfferView(peerClock map[string]uint64) GossipView {
-	peer := New("peer")
-	for replica, n := range peerClock {
-		peer.clock[replica] = n
-	}
-	return s.offer(peer).view()
+	return s.view()
 }
 
 func (s *Index) view() GossipView {

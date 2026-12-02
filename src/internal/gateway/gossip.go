@@ -31,6 +31,7 @@ func (g *Gateway) Sync(self string, peers []string, every time.Duration) {
 	if len(list) == 0 || every <= 0 {
 		return
 	}
+	g.cuts() 
 	g.mu.Lock()
 	if g.gossipStop != nil {
 		g.mu.Unlock()
