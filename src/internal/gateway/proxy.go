@@ -30,9 +30,10 @@ type Gateway struct {
 	load     *Loads
 	client   *http.Client
 
-	mu     sync.Mutex
-	member *membership.Node
-	seen   map[BackendID]uint64
+	mu         sync.Mutex
+	member     *membership.Node
+	seen       map[BackendID]uint64
+	gossipStop chan struct{}
 }
 
 // New builds a gateway that reuses one HTTP client for every backend call.
@@ -216,6 +217,10 @@ func (g *Gateway) serveEvict(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/internal/evict" {
 		g.serveEvict(w, r)
+		return
+	}
+	if r.URL.Path == "/internal/gossip" {
+		g.serveGossip(w, r)
 		return
 	}
 	if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {

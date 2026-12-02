@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"p3/internal/gateway"
 	"p3/internal/membership"
@@ -17,6 +18,7 @@ func main() {
 	policyName := flag.String("policy", "random", "routing policy: random, round-robin, least-loaded, or cache-aware")
 	margin := flag.Int("load-margin", 2, "cache-aware falls back to least-loaded when the best backend is busier by at least this many requests")
 	swimAddr := flag.String("swim", "", "udp address for membership; empty keeps swim off")
+	peers := flag.String("peers", "", "comma-separated peer gateway URLs; empty keeps index gossip off")
 	flag.Parse()
 
 	parsed, err := gateway.ParseBackends(*backends)
@@ -41,6 +43,9 @@ func main() {
 	}
 
 	gw := gateway.New(policy, parsed, tree, loads)
+	if *peers != "" {
+		gw.Sync(*addr, splitList(*peers), 200*time.Millisecond)
+	}
 	if *swimAddr != "" {
 		var seeds []string
 		for _, b := range parsed {
@@ -52,6 +57,17 @@ func main() {
 	}
 	log.Printf("gateway listening on %s policy=%s backends=%s", *addr, *policyName, *backends)
 	log.Fatal(http.ListenAndServe(*addr, gw))
+}
+
+func splitList(spec string) []string {
+	var out []string
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func hostport(addr string) string {
