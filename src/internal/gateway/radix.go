@@ -19,6 +19,35 @@ func NewTree() *Tree {
 	return &Tree{idx: index.New("local")}
 }
 
+// SetReplica names this gateway in the index. Call it before any Add.
+func (t *Tree) SetReplica(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.idx.SetID(id)
+}
+
+// Clock is this gateway's version vector.
+func (t *Tree) Clock() map[string]uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.idx.Clock()
+}
+
+// Offer is the delta for a peer that has already seen peerClock.
+func (t *Tree) Offer(peerClock map[string]uint64) index.GossipView {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.idx.OfferView(peerClock)
+}
+
+// Absorb merges a peer's offer into this gateway's index.
+func (t *Tree) Absorb(v index.GossipView) {
+	other := index.FromView("peer", v)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.idx = t.idx.Merge(other)
+}
+
 // Learn drops id's entries from older incarnations.
 func (t *Tree) Learn(id BackendID, incarnation uint64) {
 	t.mu.Lock()
