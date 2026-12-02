@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -44,7 +45,8 @@ func main() {
 
 	gw := gateway.New(policy, parsed, tree, loads)
 	if *peers != "" {
-		gw.Sync(*addr, splitList(*peers), 200*time.Millisecond)
+		self := fmt.Sprintf("%s@%d", *addr, time.Now().UnixNano())
+		gw.Sync(self, splitList(*peers), 200*time.Millisecond)
 	}
 	if *swimAddr != "" {
 		var seeds []string

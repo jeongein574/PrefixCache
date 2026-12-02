@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# full system for the demo: 3 store nodes, 4 backends, 1 gateway, all in swim
+# full system for the demo: 3 store nodes, 4 backends, 3 gateways, all in swim
 #   ./scripts/demo.sh            (ctrl+c stops everything)
-# kill one piece from another terminal with ./scripts/kill.sh b2 or ./scripts/kill.sh s1
+# kill one piece from another terminal with ./scripts/kill.sh b2, s1 or g1
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,6 +21,7 @@ for i in 1 2 3; do
 done
 sleep 0.5
 
+GATEWAY_SWIM="127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082"
 STORE_ARG="$STORES"
 if [[ -n "${NO_STORE:-}" ]]; then
   STORE_ARG=""
@@ -30,17 +31,27 @@ BACKENDS=""
 for i in 1 2 3 4; do
   "$BIN/backend" --addr "127.0.0.1:900$i" --id "b$i" --memory-kb "${MEMORY_KB:-1024}" \
     --store "$STORE_ARG" --gateway http://127.0.0.1:8080 \
-    --swim "127.0.0.1:900$i" --swim-seed 127.0.0.1:8080 >"$LOGS/b$i.log" 2>&1 &
+    --swim "127.0.0.1:900$i" --swim-seed "$GATEWAY_SWIM" >"$LOGS/b$i.log" 2>&1 &
   echo $! >"$LOGS/b$i.pid"
   BACKENDS+="${BACKENDS:+,}b$i=127.0.0.1:900$i"
 done
 sleep 0.5
 
-"$BIN/gateway" --addr 127.0.0.1:8080 --policy "${POLICY:-cache-aware}" \
-  --backends "$BACKENDS" --swim 127.0.0.1:8080 >"$LOGS/gateway.log" 2>&1 &
-echo $! >"$LOGS/gateway.pid"
+echo "$BACKENDS" >"$LOGS/backends"
+for i in 1 2 3; do
+  port=$((8079 + i))
+  peers=""
+  for j in 1 2 3; do
+    [[ $j == "$i" ]] || peers+="${peers:+,}http://127.0.0.1:$((8079 + j))"
+  done
+  "$BIN/gateway" --addr "127.0.0.1:$port" --policy "${POLICY:-cache-aware}" \
+    --backends "$BACKENDS" --swim "127.0.0.1:$port" --peers "$peers" >"$LOGS/g$i.log" 2>&1 &
+  echo $! >"$LOGS/g$i.pid"
+done
 sleep 1
 
-echo "running: gateway :8080, backends b1-b4 :9001-9004, stores s1-s3 :7001-7003"
+echo "running: gateways g1-g3 :8080-8082, backends b1-b4 :9001-9004, stores s1-s3 :7001-7003"
+
+
 echo "logs in $LOGS, ctrl+c to stop"
 wait
